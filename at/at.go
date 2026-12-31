@@ -94,6 +94,21 @@ func (g *generic) run(command string) error {
 	return err
 }
 
+// setting is run for commands that set a value. When the modem rejects it, the
+// error also carries the values the modem supports, asked with query (the same
+// command with "?" in place of the value, such as "AT+VGR=?").
+func (g *generic) setting(command, query string) error {
+	_, err := g.Send(command)
+	if err == nil {
+		return nil
+	}
+	supported, queryErr := g.Send(query)
+	if queryErr != nil {
+		return err
+	}
+	return fmt.Errorf("%w; supported values: %s", err, strings.Join(strings.Fields(supported), " "))
+}
+
 // Ping sends a bare AT.
 func (g *generic) Ping() error { return g.run("AT") }
 
@@ -111,7 +126,7 @@ func (g *generic) Hangup() error { return g.run("ATH") }
 
 // SetEcho sends ATE1 or ATE0.
 func (g *generic) SetEcho(enabled bool) error {
-	return g.run(fmt.Sprintf("ATE%d", flag(enabled)))
+	return g.setting(fmt.Sprintf("ATE%d", flag(enabled)), "ATE=?")
 }
 
 // Dial sends ATD with number.
@@ -140,7 +155,7 @@ func (g *generic) SetAutoAnswer(rings int) error {
 	if rings < 0 {
 		return errors.New("rings cannot be negative")
 	}
-	return g.run(fmt.Sprintf("ATS0=%d", rings))
+	return g.setting(fmt.Sprintf("ATS0=%d", rings), "ATS0=?")
 }
 
 // flag converts a boolean to the 1 or 0 used by AT commands.

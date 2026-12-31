@@ -94,5 +94,5 @@ func (g *gsm) EnterPIN(pin string) error {
 
 // SetCallerID sends AT+CLIP.
 func (g *gsm) SetCallerID(enabled bool) error {
-	return g.run(fmt.Sprintf("AT+CLIP=%d", flag(enabled)))
+	return g.setting(fmt.Sprintf("AT+CLIP=%d", flag(enabled)), "AT+CLIP=?")
 }

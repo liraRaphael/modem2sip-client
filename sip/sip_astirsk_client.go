@@ -410,7 +410,7 @@ func (a *asteriskClient) invite(ctx context.Context, c *call, options DialOption
 	early := false
 	err = dialog.WaitAnswer(ctx, sipgo.AnswerOptions{Username: a.config.Username, Password: a.config.Password,
 		OnResponse: func(res *sipmsg.Response) error {
-			a.log.Debug("SIP call progress", zap.String("number", c.number), zap.Int("status", res.StatusCode),
+			a.log.Info("SIP call progress", zap.String("number", c.number), zap.Int("status", res.StatusCode),
 				zap.String("reason", res.Reason))
 			if early || options.OnEarlyMedia == nil || !res.IsProvisional() || len(res.Body()) == 0 {
 				return nil
@@ -498,7 +498,7 @@ func (a *asteriskClient) onInvite(req *sipmsg.Request, tx sipmsg.ServerTransacti
 	}
 	m, err := a.newMedia()
 	if err != nil {
-		a.log.Error("SIP call refused", zap.Error(err))
+		a.log.Warn("SIP call refused", zap.Error(err))
 		a.respond(req, tx, sipmsg.StatusInternalServerError, "Server Internal Error")
 		return
 	}

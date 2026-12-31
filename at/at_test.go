@@ -8,6 +8,8 @@ package at
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/liraRaphael/modem2sip-client/modem"
@@ -104,6 +106,35 @@ func TestInvalidVoiceTuning(t *testing.T) {
 	}
 	if m.command != "" {
 		t.Errorf("invalid setting reached the modem: %q", m.command)
+	}
+}
+
+// answerModem answers each command from a table and rejects the others with ERROR.
+type answerModem struct {
+	modem.Modem
+	answers map[string]string
+	sent    []string
+}
+
+// SendATContext records cmd and returns its configured answer.
+func (m *answerModem) SendATContext(_ context.Context, cmd []byte) (string, error) {
+	m.sent = append(m.sent, string(cmd))
+	if response, ok := m.answers[string(cmd)]; ok {
+		return response, nil
+	}
+	return "ERROR", nil
+}
+
+// TestRejectedSettingListsSupportedValues verifies that a rejected setting asks the
+// modem for its supported values with "?" and adds them to the error.
+func TestRejectedSettingListsSupportedValues(t *testing.T) {
+	m := &answerModem{answers: map[string]string{"AT+VGR=?": "+VGR: (0-127)\r\nOK"}}
+	err := NewATFixedLine(m).SetRxGain(200)
+	if err == nil || !strings.Contains(err.Error(), "+VGR: (0-127)") {
+		t.Fatalf("error %v, want the supported values", err)
+	}
+	if want := []string{"AT+VGR=200", "AT+VGR=?"}; !slices.Equal(m.sent, want) {
+		t.Errorf("sent %q, want %q", m.sent, want)
 	}
 }
 

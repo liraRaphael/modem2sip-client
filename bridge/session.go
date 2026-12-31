@@ -185,7 +185,7 @@ func (s *session) fromLine(ctx context.Context) {
 			s.log.Info("answering the line to play early media")
 			var err error
 			if media, err = s.answer(ctx, call); err != nil {
-				s.log.Error("could not answer the line", zap.Error(err))
+				s.log.Warn("could not answer the line", zap.Error(err))
 				cancel()
 			}
 		case r := <-result:
@@ -206,7 +206,7 @@ func (s *session) fromLine(ctx context.Context) {
 			if media == nil {
 				var err error
 				if media, err = s.answer(ctx, r.call); err != nil {
-					s.log.Error("could not answer the line", zap.Error(err))
+					s.log.Warn("could not answer the line", zap.Error(err))
 					s.hangup(r.call)
 					return
 				}
@@ -275,7 +275,7 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 	}
 	media, err := s.startAudio(ctx, call)
 	if err != nil {
-		s.log.Error("could not start the audio", zap.Error(err))
+		s.log.Warn("could not start the audio", zap.Error(err))
 		s.release()
 		s.hangup(call)
 		return

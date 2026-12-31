@@ -80,7 +80,7 @@ func (s *session) startRecording() *recorder {
 	path := filepath.Join(s.config.RecordPath, recordingName(start, s.origin, s.destination))
 	rec, err := newRecorder(path, s.config.RecordStereo)
 	if err != nil {
-		s.log.Error("could not record the call", zap.Error(err))
+		s.log.Warn("could not record the call", zap.Error(err))
 		return nil
 	}
 	s.log.Info("recording the call", zap.String("file", path))
@@ -231,12 +231,12 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 		}
 		next, err := open(a.ctx)
 		if err != nil {
-			log.Error("could not switch the voice direction", zap.Error(err))
+			log.Warn("could not switch the voice direction", zap.Error(err))
 			a.end("voice stream failed")
 			return false
 		}
 		stream, transmitting = next, transmit
-		log.Debug("voice direction", zap.Bool("transmitting", transmit))
+		log.Info("voice direction", zap.Bool("transmitting", transmit))
 		if transmit {
 			// Nothing is received, but events still are.
 			pumped = a.pump(stream, io.Discard)

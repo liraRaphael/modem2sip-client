@@ -164,7 +164,7 @@ func (s *session) lineDial(ctx context.Context, id callerID) {
 			}
 			media, err := s.startAudio(ctx, r.call)
 			if err != nil {
-				s.log.Error("could not start the audio", zap.Error(err))
+				s.log.Warn("could not start the audio", zap.Error(err))
 				s.release()
 				s.hangup(r.call)
 				return

@@ -37,7 +37,7 @@ type ATVoice interface {
 
 // SelectLine sends AT+VLS.
 func (f *fixedLine) SelectLine(label int) error {
-	return f.run(fmt.Sprintf("AT+VLS=%d", label))
+	return f.setting(fmt.Sprintf("AT+VLS=%d", label), "AT+VLS=?")
 }
 
 // SendTones sends AT+VTS with each tone separated by a comma.
@@ -65,7 +65,7 @@ func (f *fixedLine) Duplex(ctx context.Context) (modem.VoiceStream, error) {
 
 // stream starts voice data with the given command.
 func (f *fixedLine) stream(ctx context.Context, command string) (modem.VoiceStream, error) {
-	zap.L().Named("at").Debug("starting voice stream", zap.String("command", command))
+	zap.L().Named("at").Info("starting voice stream", zap.String("command", command))
 	return f.modem.StartVoice(ctx, []byte(command))
 }
 

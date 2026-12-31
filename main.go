@@ -166,7 +166,7 @@ func run(ctx context.Context) error {
 			if err == nil {
 				return nil
 			}
-			log.Error("modem lost, reconnecting", zap.Error(err), zap.Duration("delay", cfg.ModemReconnectDelay))
+			log.Warn("modem lost, reconnecting", zap.Error(err), zap.Duration("delay", cfg.ModemReconnectDelay))
 		}
 		b.Offline(ctx, cfg.ModemReconnectDelay)
 		if ctx.Err() != nil {

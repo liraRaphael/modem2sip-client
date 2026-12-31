@@ -253,7 +253,7 @@ func (c *connection) write(b []byte) error {
 
 // send logs b, redacted according to command, and writes it to the port.
 func (c *connection) send(command string, b []byte) error {
-	c.log.Debug("modem tx", zap.String("data", redact(command, string(b))), zap.Int("bytes", len(b)))
+	c.log.Info("modem tx", zap.String("data", redact(command, string(b))), zap.Int("bytes", len(b)))
 	return c.write(b)
 }
 

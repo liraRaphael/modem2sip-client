@@ -169,7 +169,7 @@ func (m *media) setRemote(s session) {
 	if s.key != nil && (m.decrypt == nil || !bytes.Equal(s.key, m.remote.key)) {
 		decrypt, err := srtpContext(s.key)
 		if err != nil {
-			m.log.Error("SRTP key refused", zap.Error(err))
+			m.log.Warn("SRTP key refused", zap.Error(err))
 		}
 		m.decrypt = decrypt
 	}
@@ -289,7 +289,7 @@ func (m *media) latch(from *net.UDPAddr) {
 
 // deliverDTMF queues a received key, dropping it when the buffer is full.
 func (m *media) deliverDTMF(digit byte) {
-	m.log.Debug("DTMF received", zap.String("digit", string(digit)))
+	m.log.Info("DTMF received", zap.String("digit", string(digit)))
 	select {
 	case m.dtmf <- digit:
 	default:

@@ -108,6 +108,6 @@ func (r *registration) keep(ctx context.Context, expiry, granted time.Duration, 
 			continue
 		}
 		wait = granted * 4 / 5
-		log.Debug("SIP registration renewed", zap.Duration("granted", granted), zap.Duration("renew_in", wait))
+		log.Info("SIP registration renewed", zap.Duration("granted", granted), zap.Duration("renew_in", wait))
 	}
 }

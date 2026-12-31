@@ -165,7 +165,7 @@ func (c *call) SendDTMF(digit byte) error {
 	if !errors.Is(err, errNoDTMFEvents) {
 		return err
 	}
-	c.media.log.Debug("sending DTMF by SIP INFO", zap.String("digit", string(digit)))
+	c.media.log.Info("sending DTMF by SIP INFO", zap.String("digit", string(digit)))
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
 	return c.inDialog(ctx, sipmsg.INFO,

@@ -96,7 +96,7 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 		case errors.Is(err, bridge.ErrNoModem), errors.Is(err, modem.ErrClosed):
 			reply(http.StatusServiceUnavailable, "the modem is not connected\n")
 		default:
-			log.Error("AT command failed", zap.Error(err))
+			log.Warn("AT command failed", zap.Error(err))
 			reply(http.StatusBadGateway, "the command failed\n")
 		}
 	})

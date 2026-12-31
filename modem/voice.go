@@ -138,7 +138,7 @@ func (c *connection) StartVoice(ctx context.Context, cmd []byte) (VoiceStream, e
 		if !strings.Contains(r.text, "CONNECT") {
 			return nil, fmt.Errorf("%s: modem answered %q", command, r.text)
 		}
-		c.log.Debug("voice stream started", zap.String("command", command))
+		c.log.Info("voice stream started", zap.String("command", command))
 		return v, nil
 	case <-ctx.Done():
 		c.dirty = true
@@ -167,7 +167,7 @@ func (v *voiceStream) decode(data []byte) int {
 				audio = append(audio, dle, dle)
 			case etx:
 				v.push(audio)
-				v.c.log.Debug("voice stream ended by the modem", zap.Int("rx_bytes", v.rxBytes))
+				v.c.log.Info("voice stream ended by the modem", zap.Int("rx_bytes", v.rxBytes))
 				v.finish()
 				return used
 			default:
@@ -256,7 +256,7 @@ func (v *voiceStream) code(b byte) {
 	case b == 'u':
 		event.Type = VoiceUnderrun
 	}
-	v.c.log.Debug("modem voice event", zap.String("type", string(event.Type)), zap.String("code", string(rune(b))))
+	v.c.log.Info("modem voice event", zap.String("type", string(event.Type)), zap.String("code", string(rune(b))))
 	select {
 	case v.events <- event:
 	default:

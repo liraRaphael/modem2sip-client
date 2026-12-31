@@ -54,19 +54,19 @@ func NewATFixedLine(m modem.Modem) ATFixedLine {
 }
 
 // SetVoiceMode sends AT+FCLASS=8.
-func (f *fixedLine) SetVoiceMode() error { return f.run("AT+FCLASS=8") }
+func (f *fixedLine) SetVoiceMode() error { return f.setting("AT+FCLASS=8", "AT+FCLASS=?") }
 
 // SupportedVoiceCodecs sends AT+VSM=? and returns the response as is.
 func (f *fixedLine) SupportedVoiceCodecs() (string, error) { return f.Send("AT+VSM=?") }
 
 // SetVoiceCodec sends AT+VSM; codec is the modem compression method number.
 func (f *fixedLine) SetVoiceCodec(codec, sampleRate int) error {
-	return f.run(fmt.Sprintf("AT+VSM=%d,%d", codec, sampleRate))
+	return f.setting(fmt.Sprintf("AT+VSM=%d,%d", codec, sampleRate), "AT+VSM=?")
 }
 
 // SetCallerID sends AT+VCID.
 func (f *fixedLine) SetCallerID(enabled bool) error {
-	return f.run(fmt.Sprintf("AT+VCID=%d", flag(enabled)))
+	return f.setting(fmt.Sprintf("AT+VCID=%d", flag(enabled)), "AT+VCID=?")
 }
 
 // SetCountryCode sends AT+GCI with the code in upper case, as the modem expects it.
@@ -74,7 +74,7 @@ func (f *fixedLine) SetCountryCode(code string) error {
 	if len(code) != 2 || strings.Trim(strings.ToUpper(code), "0123456789ABCDEF") != "" {
 		return fmt.Errorf("invalid country code %q", code)
 	}
-	return f.run("AT+GCI=" + strings.ToUpper(code))
+	return f.setting("AT+GCI="+strings.ToUpper(code), "AT+GCI=?")
 }
 
 // SetSilenceDetection sends AT+VSD=mode,enabled.
@@ -82,7 +82,7 @@ func (f *fixedLine) SetSilenceDetection(mode int, enabled bool) error {
 	if mode < 0 || mode > 255 {
 		return fmt.Errorf("invalid silence detection mode %d", mode)
 	}
-	return f.run(fmt.Sprintf("AT+VSD=%d,%d", mode, flag(enabled)))
+	return f.setting(fmt.Sprintf("AT+VSD=%d,%d", mode, flag(enabled)), "AT+VSD=?")
 }
 
 // SetRxGain sends AT+VGR.
@@ -90,7 +90,7 @@ func (f *fixedLine) SetRxGain(gain int) error {
 	if gain < 0 || gain > 255 {
 		return fmt.Errorf("invalid receive gain %d", gain)
 	}
-	return f.run(fmt.Sprintf("AT+VGR=%d", gain))
+	return f.setting(fmt.Sprintf("AT+VGR=%d", gain), "AT+VGR=?")
 }
 
 // SetTxGain sends AT+VGT.
@@ -98,7 +98,7 @@ func (f *fixedLine) SetTxGain(gain int) error {
 	if gain < 0 || gain > 255 {
 		return fmt.Errorf("invalid transmit gain %d", gain)
 	}
-	return f.run(fmt.Sprintf("AT+VGT=%d", gain))
+	return f.setting(fmt.Sprintf("AT+VGT=%d", gain), "AT+VGT=?")
 }
 
 // SetDTMFDuration sends AT+VTD.
@@ -106,5 +106,5 @@ func (f *fixedLine) SetDTMFDuration(duration int) error {
 	if duration < 0 || duration > 255 {
 		return fmt.Errorf("invalid DTMF duration %d", duration)
 	}
-	return f.run(fmt.Sprintf("AT+VTD=%d", duration))
+	return f.setting(fmt.Sprintf("AT+VTD=%d", duration), "AT+VTD=?")
 }
