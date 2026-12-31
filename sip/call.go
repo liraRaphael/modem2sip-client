@@ -181,6 +181,7 @@ func (c *call) end() {
 		if c.dialog != nil {
 			c.dialog.Close()
 		}
+		c.media.log.Info("SIP call ended", zap.String("number", c.number))
 		if c.onEnd != nil {
 			c.onEnd()
 		}
@@ -231,6 +232,7 @@ func (c *call) Answer() error {
 	c.mu.Unlock()
 
 	defer c.decide.Do(func() { close(c.decided) })
+	c.media.log.Info("answering the SIP call", zap.String("number", c.number))
 	if err := invite.RespondSDP(c.answerSDP()); err != nil {
 		c.end()
 		return fmt.Errorf("sip: answer: %w", err)

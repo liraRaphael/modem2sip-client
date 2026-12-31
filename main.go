@@ -106,11 +106,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	audio.Echo.Logger = log.Named("filter")
-	settings, err := sipConfig(cfg)
-	if err != nil {
-		return err
-	}
-	client, err := sip.NewClient(settings, log.Named("sip"))
+	client, err := newSIPClient(cfg, log)
 	if err != nil {
 		return err
 	}
@@ -131,17 +127,24 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	startCtx, cancel := context.WithTimeout(ctx, cfg.SIPStartTimeout)
-	defer cancel()
-	if err := client.Start(startCtx); err != nil {
-		port.Close()
-		return err
-	}
-	defer func() {
-		if err := client.Close(); err != nil {
-			log.Warn("SIP close failed", zap.Error(err))
+	if client != nil {
+		startCtx, cancel := context.WithTimeout(ctx, cfg.SIPStartTimeout)
+		defer cancel()
+		if err := client.Start(startCtx); err != nil {
+			port.Close()
+			return err
 		}
-	}()
+		defer func() {
+			if err := client.Close(); err != nil {
+				log.Warn("SIP close failed", zap.Error(err))
+			}
+		}()
+	} else {
+		log.Info("SIP disabled: calls are not bridged to Asterisk")
+		if !cfg.HTTPEnabled {
+			log.Warn("SIP and HTTP disabled: the modem is only set up and its events logged")
+		}
+	}
 
 	audio.DisableEchoCanceller = audio.DisableEchoCanceller || strings.EqualFold(cfg.CallDuplex, "half")
 	b := bridge.New(bridgeConfig(cfg), client, func() filter.Call { return filter.NewCall(audio) }, log.Named("bridge"))
@@ -155,7 +158,8 @@ func run(ctx context.Context) error {
 		defer stop()
 	}
 
-	log.Info("modem2sip ready", zap.String("port", cfg.ModemPortName), zap.String("server", cfg.SIPServer))
+	log.Info("modem2sip ready", zap.String("port", cfg.ModemPortName), zap.Bool("sip", cfg.SIPEnabled),
+		zap.String("server", cfg.SIPServer), zap.Bool("http", cfg.HTTPEnabled))
 	for {
 		if port != nil {
 			err := b.Serve(ctx, port)
@@ -179,6 +183,19 @@ func run(ctx context.Context) error {
 		}
 		log.Info("modem reconnected")
 	}
+}
+
+// newSIPClient builds the SIP client, or returns nil when SIP is disabled, in
+// which case the SIP settings are not checked.
+func newSIPClient(cfg *config.Data, log *zap.Logger) (sip.Client, error) {
+	if !cfg.SIPEnabled {
+		return nil, nil
+	}
+	settings, err := sipConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return sip.NewClient(settings, log.Named("sip"))
 }
 
 // serveHTTP starts the raw command API and returns how to stop it.

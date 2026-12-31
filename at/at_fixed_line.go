@@ -8,9 +8,9 @@ Authors: liraRaphael and Claude (AI)
 package at
 
 import (
+	"context"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/liraRaphael/modem2sip-client/modem"
 )
@@ -46,12 +46,10 @@ type ATFixedLine interface {
 	SetDTMFDuration(duration int) error
 }
 
-// fixedLine implements ATFixedLine.
+// fixedLine implements ATFixedLine. Every command that needs voice class, dialing
+// and answering included, sets it first when the modem is not known to be in it.
 type fixedLine struct {
 	generic
-
-	mu         sync.Mutex
-	voiceClass bool // the modem is known to be in voice class (AT+FCLASS=8)
 }
 
 // NewATFixedLine returns the fixed line command set for m.
@@ -59,65 +57,28 @@ func NewATFixedLine(m modem.Modem) ATFixedLine {
 	return &fixedLine{generic: generic{modem: m}}
 }
 
-// setVoiceClass records whether the modem is in voice class.
-func (f *fixedLine) setVoiceClass(on bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.voiceClass = on
+// SetVoiceMode sends AT+FCLASS=8.
+func (f *fixedLine) SetVoiceMode() error { return f.enterVoiceClass() }
+
+// Dial sends ATD in voice class; in another class it would start a data or fax call.
+func (f *fixedLine) Dial(number string) error {
+	return f.DialContext(context.Background(), number)
 }
 
-// inVoiceClass reports whether the modem is known to be in voice class.
-func (f *fixedLine) inVoiceClass() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.voiceClass
-}
-
-// ensureVoiceClass sets voice class when the modem is not known to be in it.
-func (f *fixedLine) ensureVoiceClass() error {
-	if f.inVoiceClass() {
-		return nil
-	}
-	return f.SetVoiceMode()
-}
-
-// voiceDo runs a command that needs voice class. If it fails, the modem may have
-// left voice class without this program knowing (for example after an ATZ sent
-// through the API), so voice class is set again and the command is retried once.
-func (f *fixedLine) voiceDo(command func() error) error {
+// DialContext is Dial that canceling ctx aborts.
+func (f *fixedLine) DialContext(ctx context.Context, number string) error {
 	if err := f.ensureVoiceClass(); err != nil {
 		return err
 	}
-	err := command()
-	if err == nil {
-		return nil
-	}
-	f.setVoiceClass(false)
-	if modeErr := f.ensureVoiceClass(); modeErr != nil {
+	return f.generic.DialContext(ctx, number)
+}
+
+// Answer sends ATA in voice class.
+func (f *fixedLine) Answer() error {
+	if err := f.ensureVoiceClass(); err != nil {
 		return err
 	}
-	return command()
-}
-
-// voiceSetting is setting for a command that needs voice class.
-func (f *fixedLine) voiceSetting(command, query string) error {
-	return f.voiceDo(func() error { return f.setting(command, query) })
-}
-
-// SetVoiceMode sends AT+FCLASS=8 and remembers that the modem is in voice class.
-func (f *fixedLine) SetVoiceMode() error {
-	if err := f.setting("AT+FCLASS=8", "AT+FCLASS=?"); err != nil {
-		f.setVoiceClass(false)
-		return err
-	}
-	f.setVoiceClass(true)
-	return nil
-}
-
-// Reset sends ATZ, which leaves voice class; the next voice command sets it again.
-func (f *fixedLine) Reset() error {
-	f.setVoiceClass(false)
-	return f.generic.Reset()
+	return f.generic.Answer()
 }
 
 // SupportedVoiceCodecs sends AT+VSM=? and returns the response as is.

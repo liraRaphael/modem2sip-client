@@ -11,6 +11,8 @@ import (
 	"slices"
 	"testing"
 
+	"go.uber.org/zap"
+
 	"github.com/liraRaphael/modem2sip-client/config"
 	"github.com/liraRaphael/modem2sip-client/modem"
 )
@@ -87,5 +89,14 @@ func TestSetupModem(t *testing.T) {
 
 	if err := setupModem(&config.Data{ModemLineType: "isdn"}, &fakeModem{}); err == nil {
 		t.Error("accepted an unknown line type")
+	}
+}
+
+// TestSIPClientDisabled verifies that no client is built, nor the SIP settings
+// checked, when SIP is disabled.
+func TestSIPClientDisabled(t *testing.T) {
+	client, err := newSIPClient(&config.Data{}, zap.NewNop())
+	if client != nil || err != nil {
+		t.Errorf("newSIPClient() = %v, %v, want no client", client, err)
 	}
 }

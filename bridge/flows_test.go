@@ -309,3 +309,31 @@ func TestLineDialWrongExtensionHearsBusy(t *testing.T) {
 	default:
 	}
 }
+
+// TestSIPDisabled verifies that without SIP a ring does not touch the line, which
+// is left to the raw commands.
+func TestSIPDisabled(t *testing.T) {
+	p := newPort()
+	m := modem.New(p, modem.Options{Logger: zaptest.NewLogger(t)})
+	b := New(Config{}, nil, nil, zaptest.NewLogger(t))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- b.Serve(ctx, m) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		m.Close()
+	})
+
+	p.say("\r\nRING\r\n")
+	eventually(t, "raw command", func() bool {
+		_, err := b.Raw(context.Background(), "ATI")
+		return err == nil
+	})
+	time.Sleep(50 * time.Millisecond)
+	commands, _ := p.state()
+	if slices.ContainsFunc(commands, func(command string) bool { return command != "ATI" }) {
+		t.Errorf("sent %q, want only the raw command", commands)
+	}
+}

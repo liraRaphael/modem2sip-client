@@ -270,16 +270,43 @@ func TestCallToLine(t *testing.T) {
 			s.incoming <- c
 			eventually(t, "audio on the line", func() bool { _, played := p.state(); return played > 800 })
 			commands, _ := p.state()
-			if len(commands) < 3 || commands[0] != "AT+VLS=1" || commands[1] != "ATD4002" || !c.answered {
+			// The modem is put in voice class first, when it is not known to be in it.
+			first := 0
+			if len(commands) > 0 && commands[0] == "AT+FCLASS=8" {
+				first = 1
+			}
+			if len(commands) < first+3 || commands[first] != "AT+VLS=1" || commands[first+1] != "ATD4002" || !c.answered {
 				t.Errorf("sent %q, answered %v", commands, c.answered)
 			}
 			if !half {
-				if _, err := b.Raw(context.Background(), "ATI"); err != modem.ErrVoiceActive {
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				defer cancel()
+				if _, err := b.Raw(ctx, "ATI"); err != ErrLineBusy {
 					t.Errorf("raw command during a call: %v", err)
 				}
+				if sent, _ := p.state(); slices.Contains(sent, "ATI") {
+					t.Error("raw command reached the modem during a call")
+				}
+			}
+			// A raw command blocks until the call ends, and is then sent.
+			result := make(chan error, 1)
+			go func() {
+				_, err := b.Raw(context.Background(), "AT+GMM")
+				result <- err
+			}()
+			select {
+			case err := <-result:
+				t.Errorf("raw command did not wait for the call: %v", err)
+			case <-time.After(50 * time.Millisecond):
 			}
 			c.end() // Asterisk hangs up
-			eventually(t, "line released", released(p))
+			if err := <-result; err != nil {
+				t.Errorf("raw command after the call: %v", err)
+			}
+			eventually(t, "line released", func() bool {
+				sent, _ := p.state()
+				return len(sent) > 0 && sent[len(sent)-1] == "AT+GMM" && slices.Contains(sent, "ATH")
+			})
 		})
 	}
 }

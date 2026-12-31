@@ -565,6 +565,7 @@ func (a *asteriskClient) onReinvite(req *sipmsg.Request, tx sipmsg.ServerTransac
 		c.media.setRemote(remote)
 	}
 
+	a.log.Info("SIP re-INVITE received", zap.String("number", c.number))
 	res := sipmsg.NewSDPResponseFromRequest(req, c.answerSDP())
 	res.AppendHeader(sipmsg.HeaderClone(&a.dialogs.ContactHDR))
 	if err := tx.Respond(res); err != nil {
@@ -695,6 +696,7 @@ func (a *asteriskClient) onRefer(req *sipmsg.Request, tx sipmsg.ServerTransactio
 		a.respond(req, tx, sipmsg.StatusGlobalDecline, "Decline")
 		return
 	}
+	a.log.Info("SIP transfer requested", zap.String("number", number))
 	a.respond(req, tx, sipmsg.StatusAccepted, "Accepted")
 
 	// The subscription of the REFER ends right away.

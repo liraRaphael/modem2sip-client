@@ -46,8 +46,8 @@ Variáveis `string` com valores fixos (por exemplo `LOG_LEVEL`) não diferenciam
 | Variável | Tipo | Padrão | Valores aceitos | Para quê |
 |---|---|---|---|---|
 | `MODEM_PORTNAME` | `string` | nenhum (obrigatória) | Nome da porta serial: `COM3` no Windows, `/dev/ttyACM0` no Linux. | Porta serial onde o modem está ligado. Não pode ser vazia. |
-| `SIP_SERVER` | `string` | nenhum (obrigatória) | `host` ou `host:porta`, como `asterisk.local` ou `192.168.0.10:5060`. | Endereço do servidor Asterisk. Sem porta, usa a porta SIP padrão. |
-| `SIP_USERNAME` | `string` | nenhum (obrigatória) | Nome do ramal, como `1001`. | Ramal (conta SIP) em que o programa se registra no Asterisk. |
+| `SIP_SERVER` | `string` | nenhum (obrigatória com `SIP_ENABLED=true`) | `host` ou `host:porta`, como `asterisk.local` ou `192.168.0.10:5060`. | Endereço do servidor Asterisk. Sem porta, usa a porta SIP padrão. |
+| `SIP_USERNAME` | `string` | nenhum (obrigatória com `SIP_ENABLED=true`) | Nome do ramal, como `1001`. | Ramal (conta SIP) em que o programa se registra no Asterisk. |
 
 ### Logs
 
@@ -146,6 +146,7 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 
 | Variável | Tipo | Padrão | Valores aceitos | Para quê |
 |---|---|---|---|---|
+| `SIP_ENABLED` | `bool` | `true` | `true`, `false` | Liga a linha ao Asterisk. Com `false`, o SIP não é iniciado, as outras variáveis `SIP_*` não são necessárias e um toque só é registrado no log: o programa não mexe na linha, que pode ser controlada pela API HTTP. |
 | `SIP_TRANSPORT` | `string` | `udp` | `udp`, `tcp`, `tls` (sem diferenciar maiúsculas) | Protocolo de transporte da sinalização SIP. |
 | `SIP_PASSWORD` | `string` | vazia | Qualquer texto | Senha do ramal, usada na autenticação digest. Oculta nos logs. |
 | `SIP_USER_AGENT` | `string` | vazia (usa `SIP_USERNAME`) | Qualquer texto | Valor do cabeçalho `User-Agent` nas mensagens SIP. |
@@ -236,17 +237,19 @@ No PowerShell, use `curl.exe` no lugar de `curl`.
 | 400 | Corpo vazio, mais de um comando ou comando de dados de voz (`+VRX`, `+VTX`, `+VTR`). |
 | 401 | Token ausente ou errado. |
 | 403 | Pedido vindo de um navegador (cabeçalho `Origin`). |
-| 409 | Há uma chamada usando o modem. |
+| 409 | Há uma chamada usando o modem e o pedido foi cancelado ou expirou enquanto esperava. |
 | 503 | Modem desconectado. |
 | 504 | O modem não respondeu a tempo; o corpo traz o que chegou. |
 
+**Durante uma chamada** (do primeiro toque, ou da chamada SIP, até a linha ser liberada), o pedido fica bloqueado: o comando só é enviado depois que a chamada termina. Se o cliente desistir antes (por exemplo `curl --max-time 10`), nada é enviado. Com `CALL_MAX_DURATION=0s`, a espera não tem limite.
+
 **Atenção:** quem alcança a API pode fazer ligações pela sua linha. Por isso ela só escuta em `127.0.0.1`. Para abrir na rede, defina `HTTP_HOST=0.0.0.0` e um `HTTP_TOKEN`; não há HTTPS, então use rede local ou VPN.
 
-Comandos como `ATZ`, `AT&F` ou `AT+FCLASS=0` desfazem a preparação do modem. Reinicie o programa depois deles.
+Comandos como `ATZ`, `AT&F` ou `AT+FCLASS=0` desfazem a preparação do modem. Em `fxo`, o modo voz (`AT+FCLASS=8`) é configurado de novo antes da próxima chamada, mas as outras configurações (identificador de chamadas, codec, ganhos etc.) não: reinicie o programa depois desses comandos.
 
 ## Logs
 
-Os logs usam [zap](https://github.com/uber-go/zap) e saem no erro padrão, em texto ou JSON (`LOG_FORMAT`). Com `LOG_LEVEL=debug`, aparecem:
+Os logs usam [zap](https://github.com/uber-go/zap) e saem no erro padrão, em texto ou JSON (`LOG_FORMAT`). No nível `info`, todo evento do modem é registrado (o `RING` também tem mensagem própria), assim como os eventos de voz (códigos `<DLE>`), as teclas pressionadas e as chamadas SIP. Com `LOG_LEVEL=debug`, aparecem também:
 
 - cada byte enviado e recebido do modem em modo de comando, cada linha interpretada e o tempo de cada resposta;
 - códigos `<DLE>` e estatísticas do fluxo de voz;
@@ -254,6 +257,15 @@ Os logs usam [zap](https://github.com/uber-go/zap) e saem no erro padrão, em te
 - estimativas do atraso de eco, pedidos HTTP e a configuração carregada.
 
 O áudio não é registrado byte a byte. Senha SIP, PIN, token, resposta de autenticação e chaves SRTP são ocultados. Números de telefone e nomes de quem ligou **aparecem** nos logs.
+
+## Desativar SIP ou HTTP
+
+| `SIP_ENABLED` | `HTTP_ENABLED` | O que roda |
+|---|---|---|
+| `true` | `true` | Gateway e API (padrão). |
+| `true` | `false` | Só o gateway. |
+| `false` | `true` | Preparação do modem e API, sem Asterisk. |
+| `false` | `false` | Só a preparação do modem; os eventos vão para o log. |
 
 ## Como funciona
 

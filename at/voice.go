@@ -87,6 +87,13 @@ func (f *fixedLine) stream(ctx context.Context, command string) (modem.VoiceStre
 		return nil, err
 	}
 	s, err := f.modem.StartVoice(ctx, []byte(command))
+	// A refusal may mean the modem left voice class: set it again and retry once.
+	if err != nil && ctx.Err() == nil && !errors.Is(err, modem.ErrClosed) && !errors.Is(err, modem.ErrVoiceActive) {
+		f.setVoiceClass(false)
+		if f.ensureVoiceClass() == nil {
+			s, err = f.modem.StartVoice(ctx, []byte(command))
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

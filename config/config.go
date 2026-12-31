@@ -130,7 +130,8 @@ type (
 		CallMaxDuration      time.Duration `env:"CALL_MAX_DURATION,180s"`    // 0 means no limit
 		CallUnderrunRepeats  int           `env:"CALL_UNDERRUN_REPEATS,2"`   // times the last audio block is sent again on underrun; 0 disables
 
-		// Asterisk account. Server and username are required.
+		// Asterisk account. Server and username are required when SIP is enabled.
+		SIPEnabled            bool          `env:"SIP_ENABLED,true"` // false: no Asterisk, the line is not bridged
 		SIPServer             string        `env:"SIP_SERVER,"`
 		SIPTransport          string        `env:"SIP_TRANSPORT,udp"` // udp, tcp or tls
 		SIPUsername           string        `env:"SIP_USERNAME,"`

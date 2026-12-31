@@ -91,7 +91,7 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 			reply(http.StatusOK, response)
 		case errors.Is(err, modem.ErrTimeout):
 			reply(http.StatusGatewayTimeout, response)
-		case errors.Is(err, modem.ErrVoiceActive):
+		case errors.Is(err, modem.ErrVoiceActive), errors.Is(err, bridge.ErrLineBusy):
 			reply(http.StatusConflict, "a call is using the modem\n")
 		case errors.Is(err, bridge.ErrNoModem), errors.Is(err, modem.ErrClosed):
 			reply(http.StatusServiceUnavailable, "the modem is not connected\n")

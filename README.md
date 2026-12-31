@@ -46,8 +46,8 @@ Enumerated `string` variables (for example `LOG_LEVEL`) are case-insensitive.
 | Variable | Type | Default | Accepted values | Description |
 |---|---|---|---|---|
 | `MODEM_PORTNAME` | `string` | none (required) | Serial port name: `COM3` on Windows, `/dev/ttyACM0` on Linux. | Serial port where the modem is connected. Must not be empty. |
-| `SIP_SERVER` | `string` | none (required) | `host` or `host:port`, such as `asterisk.local` or `192.168.0.10:5060`. | Address of the Asterisk server. If the port is omitted, the default SIP port is used. |
-| `SIP_USERNAME` | `string` | none (required) | Extension name, such as `1001`. | Extension (SIP account) that the program registers as on Asterisk. |
+| `SIP_SERVER` | `string` | none (required with `SIP_ENABLED=true`) | `host` or `host:port`, such as `asterisk.local` or `192.168.0.10:5060`. | Address of the Asterisk server. If the port is omitted, the default SIP port is used. |
+| `SIP_USERNAME` | `string` | none (required with `SIP_ENABLED=true`) | Extension name, such as `1001`. | Extension (SIP account) that the program registers as on Asterisk. |
 
 ### Logs
 
@@ -146,6 +146,7 @@ Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODE
 
 | Variable | Type | Default | Accepted values | Description |
 |---|---|---|---|---|
+| `SIP_ENABLED` | `bool` | `true` | `true`, `false` | Connects the line to Asterisk. With `false`, SIP is not started, the other `SIP_*` variables are not needed, and a ring is only logged: the program does not touch the line, which can be controlled through the HTTP API. |
 | `SIP_TRANSPORT` | `string` | `udp` | `udp`, `tcp`, `tls` (case-insensitive) | Transport protocol for SIP signaling. |
 | `SIP_PASSWORD` | `string` | empty | Any text | Extension password, used for digest authentication. Hidden in logs. |
 | `SIP_USER_AGENT` | `string` | empty (uses `SIP_USERNAME`) | Any text | Value of the `User-Agent` header in SIP messages. |
@@ -236,17 +237,19 @@ In PowerShell, use `curl.exe` instead of `curl`.
 | 400 | Empty body, more than one command, or a voice data command (`+VRX`, `+VTX`, `+VTR`). |
 | 401 | Token missing or wrong. |
 | 403 | Request coming from a browser (`Origin` header). |
-| 409 | A call is using the modem. |
+| 409 | A call is using the modem and the request was canceled or expired while waiting. |
 | 503 | Modem disconnected. |
 | 504 | The modem did not respond in time; the body contains what arrived. |
 
+**During a call** (from the first ring or the SIP call until the line is released), the request blocks: the command is sent only after the call ends. If the client gives up first (for example `curl --max-time 10`), nothing is sent. With `CALL_MAX_DURATION=0s` the wait has no limit.
+
 **Warning:** anyone who can reach the API can place calls through your line. For that reason it listens only on `127.0.0.1`. To open it to the network, set `HTTP_HOST=0.0.0.0` and an `HTTP_TOKEN`; there is no HTTPS, so use a local network or a VPN.
 
-Commands such as `ATZ`, `AT&F` or `AT+FCLASS=0` undo the modem setup. Restart the program after them.
+Commands such as `ATZ`, `AT&F` or `AT+FCLASS=0` undo the modem setup. On `fxo`, voice mode (`AT+FCLASS=8`) is set again before the next call, but the other settings (caller ID, codec, gains and so on) are not: restart the program after these commands.
 
 ## Logs
 
-Logs use [zap](https://github.com/uber-go/zap) and are written to standard error, as text or JSON (`LOG_FORMAT`). With `LOG_LEVEL=debug`, the following appear:
+Logs use [zap](https://github.com/uber-go/zap) and are written to standard error, as text or JSON (`LOG_FORMAT`). At the `info` level, every modem event is logged (`RING` also has its own message), as are voice events (`<DLE>` codes), keys pressed and SIP calls. With `LOG_LEVEL=debug`, the following also appear:
 
 - each byte sent and received from the modem in command mode, each interpreted line and the time of each response;
 - `<DLE>` codes and statistics of the voice stream;
@@ -254,6 +257,15 @@ Logs use [zap](https://github.com/uber-go/zap) and are written to standard error
 - echo delay estimates, HTTP requests and the loaded configuration.
 
 Audio is not logged byte by byte. The SIP password, PIN, API token, authentication response and SRTP keys are hidden. Phone numbers and caller names **do appear** in the logs.
+
+## Disabling SIP or HTTP
+
+| `SIP_ENABLED` | `HTTP_ENABLED` | What runs |
+|---|---|---|
+| `true` | `true` | Gateway and API (default). |
+| `true` | `false` | Gateway only. |
+| `false` | `true` | Modem setup and API, without Asterisk. |
+| `false` | `false` | Modem setup only; its events are logged. |
 
 ## How it works
 

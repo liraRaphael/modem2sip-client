@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"go.uber.org/zap"
 
@@ -57,6 +58,9 @@ type ATGeneric interface {
 // generic implements ATGeneric on top of a modem connection.
 type generic struct {
 	modem modem.Modem
+
+	mu         sync.Mutex
+	voiceClass bool // the modem is known to be in voice class (AT+FCLASS=8)
 }
 
 // NewATGeneric returns the common command set for m.
@@ -77,12 +81,15 @@ func (g *generic) sendContext(ctx context.Context, command string) (string, erro
 	}
 	response, err := g.modem.SendATContext(ctx, []byte(command))
 	if err != nil {
+		g.trackClass(command, false)
 		return "", fmt.Errorf("%s: %w", command, err)
 	}
 	zap.L().Named("at").Debug("command result", zap.String("command", command), zap.String("response", response))
 	// The final result code is the last line.
 	result := response[strings.LastIndex(response, "\n")+1:]
-	if result != "OK" && result != "VCON" && !strings.HasPrefix(result, "CONNECT") {
+	ok := result == "OK" || result == "VCON" || strings.HasPrefix(result, "CONNECT")
+	g.trackClass(command, ok)
+	if !ok {
 		return response, fmt.Errorf("%s: modem answered %q", command, response)
 	}
 	return response, nil
@@ -107,6 +114,87 @@ func (g *generic) setting(command, query string) error {
 		return err
 	}
 	return fmt.Errorf("%w; supported values: %s", err, strings.Join(strings.Fields(supported), " "))
+}
+
+// trackClass follows every command that changes the modem class: AT+FCLASS, and
+// ATZ or AT&F, which restore a stored profile. ok tells whether it succeeded.
+func (g *generic) trackClass(command string, ok bool) {
+	upper := strings.ToUpper(strings.ReplaceAll(command, " ", ""))
+	_, class, sets := strings.Cut(upper, "+FCLASS=")
+	switch {
+	case sets && class != "?":
+		g.setVoiceClass(ok && class == "8")
+	case strings.HasPrefix(upper, "ATZ"), strings.Contains(upper, "&F"):
+		g.setVoiceClass(false)
+	}
+}
+
+// setVoiceClass records whether the modem is in voice class.
+func (g *generic) setVoiceClass(on bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.voiceClass = on
+}
+
+// inVoiceClass reports whether the modem is known to be in voice class.
+func (g *generic) inVoiceClass() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.voiceClass
+}
+
+// enterVoiceClass sends AT+FCLASS=8.
+func (g *generic) enterVoiceClass() error {
+	return g.setting("AT+FCLASS=8", "AT+FCLASS=?")
+}
+
+// ensureVoiceClass sets voice class when the modem is not known to be in it.
+func (g *generic) ensureVoiceClass() error {
+	if g.inVoiceClass() {
+		return nil
+	}
+	return g.enterVoiceClass()
+}
+
+// voiceDo runs a command that needs voice class. If it fails, the modem may have
+// left voice class without this program knowing, so voice class is set again and
+// the command is retried once.
+func (g *generic) voiceDo(command func() error) error {
+	if err := g.ensureVoiceClass(); err != nil {
+		return err
+	}
+	err := command()
+	if err == nil {
+		return nil
+	}
+	g.setVoiceClass(false)
+	if modeErr := g.ensureVoiceClass(); modeErr != nil {
+		return err
+	}
+	return command()
+}
+
+// voiceSetting is setting for a command that needs voice class. When the setting
+// and its query are both refused, the modem has most likely left voice class (the
+// query also needs it), so voice class is set again and the setting retried once.
+// A setting refused alone is an invalid value, and is reported with the supported values.
+func (g *generic) voiceSetting(command, query string) error {
+	if err := g.ensureVoiceClass(); err != nil {
+		return err
+	}
+	_, err := g.Send(command)
+	if err == nil {
+		return nil
+	}
+	supported, queryErr := g.Send(query)
+	if queryErr == nil {
+		return fmt.Errorf("%w; supported values: %s", err, strings.Join(strings.Fields(supported), " "))
+	}
+	g.setVoiceClass(false)
+	if modeErr := g.ensureVoiceClass(); modeErr != nil {
+		return err
+	}
+	return g.setting(command, query)
 }
 
 // Ping sends a bare AT.

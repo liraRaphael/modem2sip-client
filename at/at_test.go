@@ -128,12 +128,15 @@ func (m *answerModem) SendATContext(_ context.Context, cmd []byte) (string, erro
 // TestRejectedSettingListsSupportedValues verifies that a rejected setting asks the
 // modem for its supported values with "?" and adds them to the error.
 func TestRejectedSettingListsSupportedValues(t *testing.T) {
-	m := &answerModem{answers: map[string]string{"AT+VGR=?": "+VGR: (0-127)\r\nOK"}}
+	m := &answerModem{answers: map[string]string{
+		"AT+FCLASS=8": "OK",
+		"AT+VGR=?":    "+VGR: (0-127)\r\nOK",
+	}}
 	err := NewATFixedLine(m).SetRxGain(200)
 	if err == nil || !strings.Contains(err.Error(), "+VGR: (0-127)") {
 		t.Fatalf("error %v, want the supported values", err)
 	}
-	if want := []string{"AT+VGR=200", "AT+VGR=?"}; !slices.Equal(m.sent, want) {
+	if want := []string{"AT+FCLASS=8", "AT+VGR=200", "AT+VGR=?"}; !slices.Equal(m.sent, want) {
 		t.Errorf("sent %q, want %q", m.sent, want)
 	}
 }
@@ -150,5 +153,29 @@ func TestInvalidInput(t *testing.T) {
 	}
 	if m.command != "" {
 		t.Errorf("invalid input reached the modem: %q", m.command)
+	}
+}
+
+// TestVoiceClassFollowsModeChanges verifies that voice class is set again before a
+// voice command or a dial once any command changed the modem class.
+func TestVoiceClassFollowsModeChanges(t *testing.T) {
+	for _, change := range []string{"ATZ", "AT&F", "AT+FCLASS=0", "at+fclass = 1"} {
+		m := &answerModem{answers: map[string]string{
+			change: "OK", "AT+FCLASS=8": "OK", "AT+VLS=1": "OK", "ATD123": "OK",
+		}}
+		line := NewATFixedLine(m)
+		for _, step := range []func() error{
+			func() error { return line.SelectLine(LineOn) },
+			func() error { _, err := line.Send(change); return err },
+			func() error { return line.Dial("123") },
+		} {
+			if err := step(); err != nil {
+				t.Fatalf("%s: %v", change, err)
+			}
+		}
+		want := []string{"AT+FCLASS=8", "AT+VLS=1", change, "AT+FCLASS=8", "ATD123"}
+		if !slices.Equal(m.sent, want) {
+			t.Errorf("sent %q, want %q", m.sent, want)
+		}
 	}
 }

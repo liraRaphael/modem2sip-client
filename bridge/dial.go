@@ -82,6 +82,7 @@ func readDigits(ctx context.Context, keys <-chan byte, ended <-chan struct{}, wa
 		case <-timer.C:
 			return "", errKeyTimeout
 		case key := <-keys:
+			zap.L().Named("bridge").Info("key collected", zap.String("digit", string(key)))
 			if terminator != 0 && key == terminator {
 				return string(digits), nil
 			}

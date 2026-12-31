@@ -27,6 +27,8 @@ var (
 	// ErrNoModem is returned while the modem is disconnected.
 	ErrNoModem = errors.New("modem is not connected")
 	errLost    = errors.New("modem connection lost")
+	// ErrLineBusy is returned when a raw command gives up waiting for the line.
+	ErrLineBusy = errors.New("a call is using the modem")
 )
 
 // SIP statuses given to calls from Asterisk that cannot reach the line.
@@ -108,21 +110,43 @@ type Bridge struct {
 	newFilter func() filter.Call
 	log       *zap.Logger
 
+	// line is held by a call from start to end, and by each raw command, so
+	// that no raw command reaches the modem during a call.
+	line chan struct{}
+
 	mu    sync.Mutex // guards modem
 	modem modem.Modem
 }
 
 // New creates a bridge. newFilter creates the audio filters of one call, for
-// PCM16 audio.
+// PCM16 audio. A nil client disables SIP: the modem events are only logged and
+// the line is left to the raw commands.
 func New(config Config, client sip.Client, newFilter func() filter.Call, log *zap.Logger) *Bridge {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &Bridge{config: config, sip: client, newFilter: newFilter, log: log}
+	return &Bridge{config: config, sip: client, newFilter: newFilter, log: log, line: make(chan struct{}, 1)}
 }
 
-// Raw sends one command to the modem and returns its bytes as received.
+// Raw sends one command to the modem and returns its bytes as received. During
+// a call it blocks until the call ends, or fails with ErrLineBusy when ctx ends
+// first, without sending anything.
 func (b *Bridge) Raw(ctx context.Context, command string) (string, error) {
+	select {
+	case b.line <- struct{}{}:
+	default:
+		b.log.Info("AT command waiting for the line to be free")
+		select {
+		case b.line <- struct{}{}:
+		case <-ctx.Done():
+			return "", ErrLineBusy
+		}
+	}
+	defer func() { <-b.line }()
+	if ctx.Err() != nil {
+		return "", ErrLineBusy
+	}
+
 	b.mu.Lock()
 	m := b.modem
 	b.mu.Unlock()
@@ -139,6 +163,14 @@ func (b *Bridge) setModem(m modem.Modem) {
 	b.modem = m
 }
 
+// incoming delivers the calls of Asterisk. Without SIP it is nil, so never ready.
+func (b *Bridge) incoming() <-chan sip.Call {
+	if b.sip == nil {
+		return nil
+	}
+	return b.sip.Incoming()
+}
+
 // Offline refuses the calls of Asterisk for a while, with the modem gone.
 func (b *Bridge) Offline(ctx context.Context, wait time.Duration) {
 	after := time.After(wait)
@@ -148,7 +180,7 @@ func (b *Bridge) Offline(ctx context.Context, wait time.Duration) {
 			return
 		case <-after:
 			return
-		case call := <-b.sip.Incoming():
+		case call := <-b.incoming():
 			b.reject(call, statusNoService)
 		}
 	}
@@ -157,7 +189,6 @@ func (b *Bridge) Offline(ctx context.Context, wait time.Duration) {
 // Serve handles calls until ctx ends or the modem is lost.
 func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 	b.setModem(m)
-	defer b.setModem(nil)
 
 	var (
 		events chan modem.Event // of the current call
@@ -174,6 +205,13 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 		go func(done chan struct{}) {
 			defer close(done)
 			defer stop()
+			// Waits for a raw command in progress, then holds the line.
+			select {
+			case b.line <- struct{}{}:
+			case <-sessionCtx.Done():
+				return
+			}
+			defer func() { <-b.line }()
 			run(sessionCtx, s)
 		}(done)
 	}
@@ -185,6 +223,8 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 		}
 	}
 	defer stop()
+	// Runs before stop, so that a waiting raw command finds no modem.
+	defer b.setModem(nil)
 
 	for {
 		select {
@@ -195,7 +235,12 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 				return errLost
 			}
 			b.log.Info("modem event", zap.String("type", string(event.Type)), zap.String("line", event.Line))
+			if event.Type == modem.EventRinging {
+				b.log.Info("RING: the line is ringing", zap.Bool("call_in_progress", done != nil), zap.Bool("sip_enabled", b.sip != nil))
+			}
 			switch {
+			case b.sip == nil:
+				// Nothing to bridge: the events above are all there is to do.
 			case done != nil:
 				select {
 				case events <- event:
@@ -207,7 +252,7 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			case event.Type == modem.EventRinging:
 				start(func(ctx context.Context, s *session) { s.fromLine(ctx) })
 			}
-		case call := <-b.sip.Incoming():
+		case call := <-b.incoming():
 			// A call that just finished must not make the line look busy.
 			select {
 			case <-done:
