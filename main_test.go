@@ -60,7 +60,7 @@ func TestSetupModem(t *testing.T) {
 		{
 			name: "fxo voice tuning",
 			cfg: config.Data{ModemLineType: "fxo", ModemCallerID: false, ModemVoiceCodec: -1,
-				ModemCountryCode: "ae", ModemSilenceMode: 128, ModemSilenceDetection: false,
+				ModemCountryCode: "ae", ModemSilenceEnabled: true, ModemSilenceMode: 128, ModemSilenceDetection: false,
 				ModemVoiceRxGain: 100, ModemVoiceTxGain: -1, ModemVoiceDTMFDuration: 30},
 			want: []string{"ATE0", "AT+FCLASS=8", "AT+VCID=0", "AT+GCI=AE", "AT+VSD=128,0", "AT+VGR=100", "AT+VTD=30", "ATS0=0"},
 		},

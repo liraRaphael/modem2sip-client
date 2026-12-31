@@ -70,8 +70,10 @@ type (
 
 		// Voice tuning, sent after the setup. A negative value does not send the command.
 		ModemCountryCode       string `env:"MODEM_COUNTRY_CODE,AE"`         // AT+GCI, two hex digits; empty does not send it
-		ModemSilenceMode       int    `env:"MODEM_SILENCE_MODE,128"`        // AT+VSD mode
-		ModemSilenceDetection  bool   `env:"MODEM_SILENCE_DETECTION,false"` // AT+VSD enable flag: false turns silence detection off
+		ModemSilenceEnabled    bool   `env:"MODEM_SILENCE_ENABLED,false"`   // intent to use AT+VSD; false never sends it
+		ModemSilenceMode       int    `env:"MODEM_SILENCE_MODE,128"`        // AT+VSD sds, sensitivity (0-255); negative does not send AT+VSD
+		ModemSilenceDetection  bool   `env:"MODEM_SILENCE_DETECTION,false"` // false sends AT+VSD sdi=0 (long-term silence detection off)
+		ModemSilenceInterval   int    `env:"MODEM_SILENCE_INTERVAL,50"`     // AT+VSD sdi, silence interval in tenths of a second (50 = 5.0s)
 		ModemVoiceRxGain       int    `env:"MODEM_VOICE_RX_GAIN,128"`       // AT+VGR, gain of the audio from the line
 		ModemVoiceTxGain       int    `env:"MODEM_VOICE_TX_GAIN,128"`       // AT+VGT, gain of the audio to the line
 		ModemVoiceDTMFDuration int    `env:"MODEM_VOICE_DTMF_DURATION,30"`  // AT+VTD, duration of the DTMF tones the modem detects

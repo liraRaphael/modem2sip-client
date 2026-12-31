@@ -62,6 +62,7 @@ func (c *Data) Validate() error {
 		errs = append(errs, fmt.Errorf("MODEM_COUNTRY_CODE must be two hex digits, got %q", c.ModemCountryCode))
 	}
 	number("MODEM_SILENCE_MODE", float64(c.ModemSilenceMode), -1, 255)
+	number("MODEM_SILENCE_INTERVAL", float64(c.ModemSilenceInterval), 0, 255)
 	number("MODEM_VOICE_RX_GAIN", float64(c.ModemVoiceRxGain), -1, 255)
 	number("MODEM_VOICE_TX_GAIN", float64(c.ModemVoiceTxGain), -1, 255)
 	number("MODEM_VOICE_DTMF_DURATION", float64(c.ModemVoiceDTMFDuration), -1, 255)

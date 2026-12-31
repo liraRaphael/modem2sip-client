@@ -315,8 +315,12 @@ func setupModem(cfg *config.Data, m modem.Modem) error {
 		if cfg.ModemCountryCode != "" {
 			add(func() error { return line.SetCountryCode(cfg.ModemCountryCode) })
 		}
-		if cfg.ModemSilenceMode >= 0 {
-			add(func() error { return line.SetSilenceDetection(cfg.ModemSilenceMode, cfg.ModemSilenceDetection) })
+		if cfg.ModemSilenceEnabled && cfg.ModemSilenceMode >= 0 {
+			interval := 0
+			if cfg.ModemSilenceDetection {
+				interval = cfg.ModemSilenceInterval
+			}
+			add(func() error { return line.SetSilenceDetection(cfg.ModemSilenceMode, interval) })
 		}
 		if cfg.ModemVoiceRxGain >= 0 {
 			add(func() error { return line.SetRxGain(cfg.ModemVoiceRxGain) })

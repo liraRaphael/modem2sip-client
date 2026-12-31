@@ -33,8 +33,10 @@ type ATFixedLine interface {
 
 	// SetCountryCode selects the country the modem is used in, as two hex digits (AT+GCI).
 	SetCountryCode(code string) error
-	// SetSilenceDetection sets the silence detection of the voice mode (AT+VSD).
-	SetSilenceDetection(mode int, enabled bool) error
+	// SetSilenceDetection sets the silence detection of the voice mode (AT+VSD=sds,sdi).
+	// sensitivity is the line noise level treated as silence (0-255, 0 keeps the codec default);
+	// interval is the continuous silence needed to trigger, in tenths of a second (0-255, 0 disables it).
+	SetSilenceDetection(sensitivity, interval int) error
 	// SetRxGain sets the gain of the audio received from the line (AT+VGR).
 	SetRxGain(gain int) error
 	// SetTxGain sets the gain of the audio sent to the line (AT+VGT).
@@ -77,12 +79,15 @@ func (f *fixedLine) SetCountryCode(code string) error {
 	return f.setting("AT+GCI="+strings.ToUpper(code), "AT+GCI=?")
 }
 
-// SetSilenceDetection sends AT+VSD=mode,enabled.
-func (f *fixedLine) SetSilenceDetection(mode int, enabled bool) error {
-	if mode < 0 || mode > 255 {
-		return fmt.Errorf("invalid silence detection mode %d", mode)
+// SetSilenceDetection sends AT+VSD=sensitivity,interval.
+func (f *fixedLine) SetSilenceDetection(sensitivity, interval int) error {
+	if sensitivity < 0 || sensitivity > 255 {
+		return fmt.Errorf("invalid silence detection sensitivity %d", sensitivity)
 	}
-	return f.setting(fmt.Sprintf("AT+VSD=%d,%d", mode, flag(enabled)), "AT+VSD=?")
+	if interval < 0 || interval > 255 {
+		return fmt.Errorf("invalid silence detection interval %d", interval)
+	}
+	return f.setting(fmt.Sprintf("AT+VSD=%d,%d", sensitivity, interval), "AT+VSD=?")
 }
 
 // SetRxGain sends AT+VGR.

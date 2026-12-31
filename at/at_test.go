@@ -58,8 +58,8 @@ func TestCommands(t *testing.T) {
 		{func() error { return gsm.EnterPIN("1234") }, `AT+CPIN="1234"`},
 		{func() error { return gsm.SetCallerID(true) }, "AT+CLIP=1"},
 		{func() error { return fixed.SetCountryCode("ae") }, "AT+GCI=AE"},
-		{func() error { return fixed.SetSilenceDetection(128, false) }, "AT+VSD=128,0"},
-		{func() error { return fixed.SetSilenceDetection(128, true) }, "AT+VSD=128,1"},
+		{func() error { return fixed.SetSilenceDetection(128, 0) }, "AT+VSD=128,0"},
+		{func() error { return fixed.SetSilenceDetection(128, 50) }, "AT+VSD=128,50"},
 		{func() error { return fixed.SetRxGain(128) }, "AT+VGR=128"},
 		{func() error { return fixed.SetTxGain(64) }, "AT+VGT=64"},
 		{func() error { return fixed.SetDTMFDuration(30) }, "AT+VTD=30"},
@@ -98,7 +98,7 @@ func TestInvalidVoiceTuning(t *testing.T) {
 
 	for _, err := range []error{
 		fixed.SetCountryCode("AEE"), fixed.SetCountryCode("ZZ"), fixed.SetCountryCode(""),
-		fixed.SetSilenceDetection(256, false), fixed.SetRxGain(-1), fixed.SetTxGain(256), fixed.SetDTMFDuration(-2),
+		fixed.SetSilenceDetection(256, 0), fixed.SetRxGain(-1), fixed.SetTxGain(256), fixed.SetDTMFDuration(-2),
 	} {
 		if err == nil {
 			t.Error("expected an error")

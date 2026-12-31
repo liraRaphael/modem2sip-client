@@ -95,8 +95,10 @@ Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODE
 | `MODEM_INIT_COMMANDS` | `string` | empty | AT commands separated by `\|`, such as `AT+VRN=0\|AT+VRX=...` | Extra AT commands sent after setup, in order. Empty items are ignored. Hidden in logs, since they may contain sensitive data. |
 | `MODEM_RECONNECT_DELAY` | `duration` | `5s` | `100ms` to `10m` | Time to wait before reopening the serial port after a failure. While the port is closed, the API returns `503`. |
 | `MODEM_COUNTRY_CODE` | `string` | `AE` | two hex digits, or empty | Country sent with `AT+GCI` after the setup. Empty does not send it. |
-| `MODEM_SILENCE_MODE` | `int` | `128` | `-1` to `255` | Mode of `AT+VSD=mode,enabled`. `-1` does not send the command. |
-| `MODEM_SILENCE_DETECTION` | `bool` | `false` | `true`, `false` | Enable flag of `AT+VSD`. `false` turns the modem's silence detection off. Needed for `CALL_SILENCE_HANGUP` to work. |
+| `MODEM_SILENCE_ENABLED` | `bool` | `false` | `true`, `false` | Declares the intent to use `AT+VSD`. `false` never sends it, whatever the other `MODEM_SILENCE_*` values. |
+| `MODEM_SILENCE_MODE` | `int` | `128` | `-1` to `255` | Sensitivity (`sds`) of `AT+VSD=sds,sdi`: line noise treated as silence. `-1` does not send the command. |
+| `MODEM_SILENCE_DETECTION` | `bool` | `false` | `true`, `false` | `false` sends `sdi=0`, turning the modem's long-term silence detection off. `true` sends `MODEM_SILENCE_INTERVAL`. Needed, together with `MODEM_SILENCE_ENABLED=true`, for `CALL_SILENCE_HANGUP` to work. |
+| `MODEM_SILENCE_INTERVAL` | `int` | `50` | `0` to `255` | Silence interval (`sdi`) in tenths of a second (`50` = 5.0 s), used when `MODEM_SILENCE_DETECTION=true`. |
 | `MODEM_VOICE_RX_GAIN` | `int` | `128` | `-1` to `255` | Gain of the audio from the line, `AT+VGR`. `-1` does not send the command. Check the scale in the modem manual. |
 | `MODEM_VOICE_TX_GAIN` | `int` | `128` | `-1` to `255` | Gain of the audio to the line, `AT+VGT`. `-1` does not send the command. |
 | `MODEM_VOICE_DTMF_DURATION` | `int` | `30` | `-1` to `255` | Duration of the DTMF tones the modem detects, `AT+VTD`. `-1` does not send the command. |
@@ -302,7 +304,7 @@ Keys pressed on the line arrive as `<DLE>` codes and are sent over RTP (or SIP I
 - Only G.711. There are no wideband codecs.
 - Line dial needs full duplex (`CALL_DUPLEX=full`). While Asterisk rings the extension, the caller on the line hears silence, since there is no ringback tone yet.
 - `CALL_ANSWER_AFTER_RINGS` cannot tell when another phone answers. It notices only when the rings stop, within `CALL_RING_TIMEOUT`.
-- `CALL_SILENCE_HANGUP` works only with `MODEM_SILENCE_DETECTION=true`.
+- `CALL_SILENCE_HANGUP` works only with `MODEM_SILENCE_ENABLED=true` and `MODEM_SILENCE_DETECTION=true`.
 
 ## Tests
 
