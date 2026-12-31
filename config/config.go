@@ -96,14 +96,16 @@ type (
 
 		// Tones played to the caller. They are synthesized from notes: the MIDI
 		// number of A4 is 69, the tempo is in beats per minute and the durations
-		// in beats. The default, A4 at 60 BPM, makes one beat last one second.
-		CallToneReferenceHz  float64       `env:"CALL_TONE_REFERENCE_HZ,440"` // frequency of A4
+		// in beats. The defaults follow the Brazilian standard: A4 at 425 Hz and
+		// 60 BPM, so one beat lasts one second. The dial tone is continuous and
+		// the busy tone is 250 ms on and 250 ms off.
+		CallToneReferenceHz  float64       `env:"CALL_TONE_REFERENCE_HZ,425"` // frequency of A4
 		CallToneBPM          float64       `env:"CALL_TONE_BPM,60"`
 		CallToneLevel        float64       `env:"CALL_TONE_LEVEL,8000"` // peak amplitude
 		CallDialToneOnBeats  float64       `env:"CALL_DIAL_TONE_ON_BEATS,2"`
-		CallDialToneOffBeats float64       `env:"CALL_DIAL_TONE_OFF_BEATS,2"`
-		CallBusyToneOnBeats  float64       `env:"CALL_BUSY_TONE_ON_BEATS,0.5"`
-		CallBusyToneOffBeats float64       `env:"CALL_BUSY_TONE_OFF_BEATS,0.5"`
+		CallDialToneOffBeats float64       `env:"CALL_DIAL_TONE_OFF_BEATS,0"`
+		CallBusyToneOnBeats  float64       `env:"CALL_BUSY_TONE_ON_BEATS,0.25"`
+		CallBusyToneOffBeats float64       `env:"CALL_BUSY_TONE_OFF_BEATS,0.25"`
 		CallBusyToneDuration time.Duration `env:"CALL_BUSY_TONE_DURATION,4s"` // how long the busy tone plays before the call ends
 
 		// IVR: a call from Asterisk to CALL_IVR_EXTENSION plays dial tone, collects

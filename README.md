@@ -118,13 +118,13 @@ Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODE
 | `CALL_RECORD_ENABLE` | `bool` | `false` | `true`, `false` | Records each call to a WAV file named `AAAAMMDD-HHMMSS_origin_to_destination.wav`. |
 | `CALL_RECORD_PATH` | `string` | `recordings` | any directory | Where the recordings are saved. The directory is created when needed. |
 | `CALL_RECORD_STEREO` | `bool` | `true` | `true`, `false` | `true`: the line is the left channel and Asterisk the right. `false`: both are mixed into one channel. |
-| `CALL_TONE_REFERENCE_HZ` | `float64` | `440` | `200` to `1000` | Frequency of A4 (MIDI note 69), the reference of the tones. |
+| `CALL_TONE_REFERENCE_HZ` | `float64` | `425` | `200` to `1000` | Frequency of A4 (MIDI note 69), the reference of the tones. The default, 425 Hz, is the Brazilian standard. |
 | `CALL_TONE_BPM` | `float64` | `60` | `20` to `300` | Tempo of the tones in beats per minute. At 60 BPM a beat lasts one second. |
 | `CALL_TONE_LEVEL` | `float64` | `8000` | `100` to `16000` | Peak amplitude of the tones. |
 | `CALL_DIAL_TONE_ON_BEATS` | `float64` | `2` | `0.0625` to `16` | Dial tone: beats of sound in each cycle. |
-| `CALL_DIAL_TONE_OFF_BEATS` | `float64` | `2` | `0` to `16` | Dial tone: beats of silence in each cycle. |
-| `CALL_BUSY_TONE_ON_BEATS` | `float64` | `0.5` | `0.0625` to `16` | Busy tone: beats of sound in each cycle. |
-| `CALL_BUSY_TONE_OFF_BEATS` | `float64` | `0.5` | `0` to `16` | Busy tone: beats of silence in each cycle. |
+| `CALL_DIAL_TONE_OFF_BEATS` | `float64` | `0` | `0` to `16` | Dial tone: beats of silence in each cycle. `0` makes the dial tone continuous. |
+| `CALL_BUSY_TONE_ON_BEATS` | `float64` | `0.25` | `0.0625` to `16` | Busy tone: beats of sound in each cycle. At 60 BPM, `0.25` is 250 ms. |
+| `CALL_BUSY_TONE_OFF_BEATS` | `float64` | `0.25` | `0` to `16` | Busy tone: beats of silence in each cycle. At 60 BPM, `0.25` is 250 ms. |
 | `CALL_BUSY_TONE_DURATION` | `duration` | `4s` | `0s` to `1m` | How long the busy tone plays before the call ends. |
 | `CALL_IVR_EXTENSION` | `string` | empty | any number | Asterisk number that starts the IVR: its calls play dial tone, collect digits up to the terminator and dial them on the line. Empty disables the IVR. |
 | `CALL_IVR_MIN_NUMBER` | `int` | `0` | `0` to `2147483647` | Lowest number the IVR accepts. |
@@ -263,15 +263,19 @@ line ── modem ──serial── [modem] ── [filter] ── [sip] ──
                              [api] POST /at
 ```
 
-| Package | Responsibility |
-|---|---|
-| `modem` | Serial port, commands, events, voice mode and `<DLE>` codes. |
-| `at` | AT commands (generic, fixed line, GSM). |
-| `sip` | Registration, calls, RTP/SRTP, DTMF. |
-| `filter` | High-pass filter, echo, noise, gain. |
-| `bridge` | Call control. |
-| `api` | HTTP. |
-| `config` | Reading and validation. |
+`main` only wires the packages together: it reads the configuration, creates each object and starts the modem, the SIP client and the API.
+
+| Package | What it is | Responsibilities |
+|---|---|---|
+| `main` | Entry point (`main.go`). | Builds the logger, the modem, the SIP client, the filters, the bridge and the API from the configuration. Reconnects the modem when the serial port is lost. |
+| `config` | Configuration. | Declares every parameter, reads it from the environment and from `.env`, and checks each value against its accepted range before startup. |
+| `modem` | Connection to the modem. | Opens the serial port and sends AT commands one at a time, matching each response to its command. Publishes unsolicited lines, such as `RING`, as events. Starts and leaves voice mode and decodes the `<DLE>` codes. |
+| `at` | AT command set. | Defines the commands the program sends to the modem: generic (reset, dial, answer, hang up), fixed line (voice mode and its settings) and GSM (PIN, signal, registration, operator). They go through the `modem` package. |
+| `sip` | SIP endpoint. | Registers the extension on Asterisk and renews it. Places and receives calls. Carries the G.711 audio over RTP (or SRTP) and sends and receives DTMF (RFC 2833 or SIP INFO). |
+| `filter` | Audio processing. | Cleans the audio of each call in both directions: high-pass filter, echo cancellation, noise reduction and automatic gain control. Also estimates the echo delay and detects speech. |
+| `tone` | Progress tones. | Synthesizes the dial and busy tones from notes (MIDI number, tempo in beats), so the frequency and cadence come from the configuration. |
+| `bridge` | Call control. | Joins the line to Asterisk. Decides what to do with each ring or call, plays the tones, collects the digits of the IVR and of line dial, converts the audio between the modem and SIP, switches between listening and speaking in half duplex, handles transfers and records the calls. |
+| `api` | HTTP. | Serves `POST /at`: sends the command to the modem and returns the response. Checks the bearer token and rejects requests from browsers. |
 
 Only one call at a time: a second call from Asterisk receives `486`. If the serial port fails, the program tries to reopen it and responds `503` in the meantime.
 
@@ -285,7 +289,7 @@ Keys pressed on the line arrive as `<DLE>` codes and are sent over RTP (or SIP I
 
 - **Line → Asterisk:** when the line rings, the program waits for `CALL_ANSWER_AFTER_RINGS` rings, if set, so that other phones on the line can answer first. Then it calls `CALL_EXTENSION`. With `CALL_LINE_DIAL_ENABLED=true`, it answers the line instead, plays dial tone and collects `CALL_LINE_DIAL_DIGITS` digits that start with `CALL_LINE_DIAL_PREFIX`; that extension is then called. An invalid extension gets the busy tone.
 - **Asterisk → line:** a call to `CALL_IVR_EXTENSION` is answered by the program, which plays dial tone, collects digits up to `CALL_IVR_TERMINATOR` and dials them on the line when they are in range. Any other call is dialed on the line directly. If the line is busy, or the number is out of range, the caller hears the busy tone for `CALL_BUSY_TONE_DURATION`.
-- **Tones:** dial and busy tones are synthesized from notes: A4 at `CALL_TONE_REFERENCE_HZ`, tempo `CALL_TONE_BPM`, durations in beats. With the defaults, dial tone is 2 s on and 2 s off, and busy tone is 0.5 s on and 0.5 s off at 60 BPM.
+- **Tones:** dial and busy tones are synthesized from notes: A4 at `CALL_TONE_REFERENCE_HZ`, tempo `CALL_TONE_BPM`, durations in beats. With the defaults, the tones follow the Brazilian standard: dial tone is continuous at 425 Hz, and busy tone is 250 ms on and 250 ms off at 425 Hz. Ringback and reorder tones are not generated.
 - **Maximum duration:** a connected call ends after `CALL_MAX_DURATION`.
 - **Recording:** with `CALL_RECORD_ENABLE=true`, each call is written to `CALL_RECORD_PATH` as `AAAAMMDD-HHMMSS_origin_to_destination.wav`, 8 kHz 16-bit PCM. For a call from the line, the origin is the caller number; for a call from Asterisk, it is the caller ID. The destination is the extension or the number dialed. Tones and IVR digits are not recorded.
 - **Underrun:** when the modem reports `<DLE>u` (no audio to send), the last audio block is sent again `CALL_UNDERRUN_REPEATS` times.

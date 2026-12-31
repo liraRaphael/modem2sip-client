@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// synth is the default of the gateway: A4 at 440 Hz, 60 BPM, 8 kHz.
-var synth = Synth{Rate: 8000, Reference: 440, Tempo: 60, Level: 8000}
+// synth is the default of the gateway: A4 at 425 Hz, 60 BPM, 8 kHz.
+var synth = Synth{Rate: 8000, Reference: 425, Tempo: 60, Level: 8000}
 
 // render returns n samples of the generator.
 func render(g *Generator, n int) []int16 {
@@ -22,11 +22,11 @@ func render(g *Generator, n int) []int16 {
 }
 
 func TestFrequency(t *testing.T) {
-	if got := synth.Frequency(A4); math.Abs(got-440) > 1e-9 {
-		t.Fatalf("A4 = %v Hz, want 440", got)
+	if got := synth.Frequency(A4); math.Abs(got-425) > 1e-9 {
+		t.Fatalf("A4 = %v Hz, want 425", got)
 	}
-	if got := synth.Frequency(A4 + 12); math.Abs(got-880) > 1e-6 {
-		t.Fatalf("A5 = %v Hz, want 880", got)
+	if got := synth.Frequency(A4 + 12); math.Abs(got-850) > 1e-6 {
+		t.Fatalf("A5 = %v Hz, want 850", got)
 	}
 }
 
@@ -50,28 +50,43 @@ func TestDialToneTiming(t *testing.T) {
 	}
 }
 
+func TestDialToneIsContinuous(t *testing.T) {
+	// The default dial tone has no pause: every sample after the start has sound.
+	samples := render(synth.Generator(Cadence{Note: A4, On: 2, Off: 0}), 3*8000)
+	// A sine only touches zero at its crossings, so zeros are rare.
+	var zeros int
+	for _, s := range samples {
+		if s == 0 {
+			zeros++
+		}
+	}
+	if zeros > len(samples)/100 {
+		t.Fatalf("%d of %d samples are zero: the dial tone is not continuous", zeros, len(samples))
+	}
+}
+
 func TestBusyToneTiming(t *testing.T) {
-	// Half a beat of sound and half of silence: 0.5 seconds each.
-	g := synth.Generator(Cadence{Note: A4, On: 0.5, Off: 0.5})
-	samples := render(g, 8000)
-	for i := 4000; i < 8000; i++ {
+	// A quarter of a beat of sound and a quarter of silence: 250 ms each at 60 BPM.
+	g := synth.Generator(Cadence{Note: A4, On: 0.25, Off: 0.25})
+	samples := render(g, 4000)
+	for i := 2000; i < 4000; i++ {
 		if samples[i] != 0 {
 			t.Fatalf("sample %d in the second half cycle is %d, want 0", i, samples[i])
 		}
 	}
 	var sound int
-	for _, s := range samples[:4000] {
+	for _, s := range samples[:2000] {
 		if s != 0 {
 			sound++
 		}
 	}
-	if sound < 3000 {
-		t.Fatalf("only %d of the 4000 sound samples are non-zero", sound)
+	if sound < 1500 {
+		t.Fatalf("only %d of the 2000 sound samples are non-zero", sound)
 	}
 }
 
-func TestPitchIsA440(t *testing.T) {
-	// A sine at 440 Hz crosses zero 880 times per second.
+func TestPitchIs425(t *testing.T) {
+	// A sine at 425 Hz crosses zero 850 times per second.
 	samples := render(synth.Generator(Cadence{Note: A4, On: 1, Off: 0}), 8000)
 	crossings := 0
 	for i := 1; i < len(samples); i++ {
@@ -79,8 +94,8 @@ func TestPitchIsA440(t *testing.T) {
 			crossings++
 		}
 	}
-	if crossings < 870 || crossings > 890 {
-		t.Fatalf("zero crossings in one second = %d, want about 880", crossings)
+	if crossings < 840 || crossings > 860 {
+		t.Fatalf("zero crossings in one second = %d, want about 850", crossings)
 	}
 }
 

@@ -118,13 +118,13 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 | `CALL_RECORD_ENABLE` | `bool` | `false` | `true`, `false` | Grava cada chamada em um arquivo WAV chamado `AAAAMMDD-HHMMSS_origem_to_destino.wav`. |
 | `CALL_RECORD_PATH` | `string` | `recordings` | qualquer diretório | Onde as gravações são salvas. O diretório é criado quando necessário. |
 | `CALL_RECORD_STEREO` | `bool` | `true` | `true`, `false` | `true`: a linha no canal esquerdo e o Asterisk no direito. `false`: os dois são misturados em um canal. |
-| `CALL_TONE_REFERENCE_HZ` | `float64` | `440` | `200` a `1000` | Frequência do A4 (nota MIDI 69), referência dos tons. |
+| `CALL_TONE_REFERENCE_HZ` | `float64` | `425` | `200` a `1000` | Frequência do A4 (nota MIDI 69), referência dos tons. O padrão, 425 Hz, é o usado no Brasil. |
 | `CALL_TONE_BPM` | `float64` | `60` | `20` a `300` | Andamento dos tons, em batidas por minuto. A 60 BPM, uma batida dura um segundo. |
 | `CALL_TONE_LEVEL` | `float64` | `8000` | `100` a `16000` | Amplitude de pico dos tons. |
 | `CALL_DIAL_TONE_ON_BEATS` | `float64` | `2` | `0.0625` a `16` | Tom de discagem: batidas com som em cada ciclo. |
-| `CALL_DIAL_TONE_OFF_BEATS` | `float64` | `2` | `0` a `16` | Tom de discagem: batidas de silêncio em cada ciclo. |
-| `CALL_BUSY_TONE_ON_BEATS` | `float64` | `0.5` | `0.0625` a `16` | Tom de ocupado: batidas com som em cada ciclo. |
-| `CALL_BUSY_TONE_OFF_BEATS` | `float64` | `0.5` | `0` a `16` | Tom de ocupado: batidas de silêncio em cada ciclo. |
+| `CALL_DIAL_TONE_OFF_BEATS` | `float64` | `0` | `0` a `16` | Tom de discagem: batidas de silêncio em cada ciclo. `0` deixa o tom de discagem contínuo. |
+| `CALL_BUSY_TONE_ON_BEATS` | `float64` | `0.25` | `0.0625` a `16` | Tom de ocupado: batidas com som em cada ciclo. A 60 BPM, `0.25` são 250 ms. |
+| `CALL_BUSY_TONE_OFF_BEATS` | `float64` | `0.25` | `0` a `16` | Tom de ocupado: batidas de silêncio em cada ciclo. A 60 BPM, `0.25` são 250 ms. |
 | `CALL_BUSY_TONE_DURATION` | `duration` | `4s` | `0s` a `1m` | Por quanto tempo o tom de ocupado toca antes de a chamada terminar. |
 | `CALL_IVR_EXTENSION` | `string` | vazio | qualquer número | Número do Asterisk que inicia a URA: as chamadas para ele tocam o tom de discagem, coletam dígitos até o terminador e discam na linha. Vazio desliga a URA. |
 | `CALL_IVR_MIN_NUMBER` | `int` | `0` | `0` a `2147483647` | Menor número que a URA aceita. |
@@ -263,15 +263,19 @@ linha ── modem ──serial── [modem] ── [filter] ── [sip] ─�
                              [api] POST /at
 ```
 
-| Pacote | Responsabilidade |
-|---|---|
-| `modem` | Porta serial, comandos, eventos, modo voz e códigos `<DLE>`. |
-| `at` | Comandos AT (genéricos, linha fixa, GSM). |
-| `sip` | Registro, chamadas, RTP/SRTP, DTMF. |
-| `filter` | Passa-altas, eco, ruído, ganho. |
-| `bridge` | Controle da chamada. |
-| `api` | HTTP. |
-| `config` | Leitura e validação. |
+`main` apenas liga os pacotes: lê a configuração, cria cada objeto e inicia o modem, o cliente SIP e a API.
+
+| Pacote | O que é | Responsabilidades |
+|---|---|---|
+| `main` | Ponto de entrada (`main.go`). | Cria o logger, o modem, o cliente SIP, os filtros, a ponte e a API a partir da configuração. Reconecta o modem quando a porta serial é perdida. |
+| `config` | Configuração. | Declara cada parâmetro, lê do ambiente e do `.env` e confere cada valor na faixa aceita antes de iniciar. |
+| `modem` | Conexão com o modem. | Abre a porta serial e envia os comandos AT um por vez, associando cada resposta ao seu comando. Publica as linhas não solicitadas, como `RING`, como eventos. Entra e sai do modo voz e decodifica os códigos `<DLE>`. |
+| `at` | Conjunto de comandos AT. | Define os comandos que o programa envia ao modem: genéricos (reset, discar, atender, desligar), linha fixa (modo voz e suas configurações) e GSM (PIN, sinal, registro, operadora). Eles passam pelo pacote `modem`. |
+| `sip` | Ponto SIP. | Registra o ramal no Asterisk e o renova. Faz e recebe chamadas. Transporta o áudio G.711 por RTP (ou SRTP) e envia e recebe DTMF (RFC 2833 ou SIP INFO). |
+| `filter` | Processamento de áudio. | Limpa o áudio de cada chamada nos dois sentidos: passa-altas, cancelamento de eco, redução de ruído e controle automático de ganho. Também estima o atraso do eco e detecta fala. |
+| `tone` | Tons de chamada. | Sintetiza os tons de discagem e de ocupado a partir de notas (número MIDI, andamento em batidas), de modo que frequência e cadência vêm da configuração. |
+| `bridge` | Controle da chamada. | Liga a linha ao Asterisk. Decide o que fazer com cada toque ou chamada, toca os tons, coleta os dígitos da URA e da discagem pela linha, converte o áudio entre o modem e o SIP, alterna entre ouvir e falar no modo half, faz transferências e grava as chamadas. |
+| `api` | HTTP. | Atende `POST /at`: envia o comando ao modem e devolve a resposta. Confere o token de autenticação e recusa pedidos vindos de navegadores. |
 
 Só há uma chamada por vez: uma segunda chamada do Asterisk recebe `486`. Se a porta serial falhar, o programa tenta reabri-la e responde `503` enquanto isso.
 
@@ -285,7 +289,7 @@ As teclas da linha chegam como códigos `<DLE>` e seguem por RTP (ou SIP INFO). 
 
 - **Linha → Asterisk:** quando a linha toca, o programa espera `CALL_ANSWER_AFTER_RINGS` toques, se definido, para que outros telefones da linha atendam antes. Depois liga para `CALL_EXTENSION`. Com `CALL_LINE_DIAL_ENABLED=true`, ele atende a linha, toca o tom de discagem e coleta `CALL_LINE_DIAL_DIGITS` dígitos que começam com `CALL_LINE_DIAL_PREFIX`; esse ramal é então chamado. Ramal inválido recebe o tom de ocupado.
 - **Asterisk → linha:** uma chamada para `CALL_IVR_EXTENSION` é atendida pelo programa, que toca o tom de discagem, coleta dígitos até `CALL_IVR_TERMINATOR` e os disca na linha quando estão na faixa. As demais chamadas são discadas diretamente na linha. Se a linha estiver ocupada ou o número estiver fora da faixa, quem ligou ouve o tom de ocupado por `CALL_BUSY_TONE_DURATION`.
-- **Tons:** os tons de discagem e de ocupado são sintetizados a partir de notas: A4 em `CALL_TONE_REFERENCE_HZ`, andamento `CALL_TONE_BPM` e durações em batidas. Com os padrões, a discagem toca 2 s ligada e 2 s desligada, e o ocupado 0,5 s ligado e 0,5 s desligado, a 60 BPM.
+- **Tons:** os tons de discagem e de ocupado são sintetizados a partir de notas: A4 em `CALL_TONE_REFERENCE_HZ`, andamento `CALL_TONE_BPM` e durações em batidas. Com os padrões, os tons seguem a padronização brasileira: a discagem é contínua em 425 Hz, e o ocupado toca 250 ms ligado e 250 ms desligado, também em 425 Hz. Os tons de chamando (ringback) e de congestionamento (reorder) não são gerados.
 - **Duração máxima:** uma chamada atendida termina depois de `CALL_MAX_DURATION`.
 - **Gravação:** com `CALL_RECORD_ENABLE=true`, cada chamada é gravada em `CALL_RECORD_PATH` como `AAAAMMDD-HHMMSS_origem_to_destino.wav`, PCM de 16 bits a 8 kHz. Numa chamada vinda da linha, a origem é o número de quem ligou; numa chamada do Asterisk, é o identificador de chamada. O destino é o ramal ou o número discado. Os tons e os dígitos da URA não são gravados.
 - **Underrun:** quando o modem avisa `<DLE>u` (sem áudio para enviar), o último bloco de áudio é reenviado `CALL_UNDERRUN_REPEATS` vezes.
