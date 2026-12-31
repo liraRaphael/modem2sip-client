@@ -37,7 +37,10 @@ const (
 	VoiceQuiet     VoiceEventType = "QUIET"   // "presumed end of message"
 	VoiceLoopBreak VoiceEventType = "LOOP_INTERRUPTION"
 	VoiceRing      VoiceEventType = "RING"
-	VoiceOther     VoiceEventType = "OTHER"
+	// VoiceUnderrun means the modem ran out of audio to send to the line, so the
+	// last block should be sent again.
+	VoiceUnderrun VoiceEventType = "UNDERRUN"
+	VoiceOther    VoiceEventType = "OTHER"
 )
 
 // VoiceEvent is a DLE code received while carrying voice.
@@ -250,6 +253,8 @@ func (v *voiceStream) code(b byte) {
 		event.Type = VoiceLoopBreak
 	case b == 'R':
 		event.Type = VoiceRing
+	case b == 'u':
+		event.Type = VoiceUnderrun
 	}
 	v.c.log.Debug("modem voice event", zap.String("type", string(event.Type)), zap.String("code", string(rune(b))))
 	select {

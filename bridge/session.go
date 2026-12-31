@@ -24,6 +24,9 @@ type session struct {
 	m      modem.Modem
 	line   at.ATFixedLine
 	events chan modem.Event
+
+	// origin and destination name the recording of the call.
+	origin, destination string
 }
 
 // callerID joins the fields the modem reports on separate lines.
@@ -50,32 +53,59 @@ func (c *callerID) add(line string) {
 }
 
 // waitCallerID waits for the caller ID, sent between the first and the second
-// ring. It reports false when the line stops ringing.
-func (s *session) waitCallerID(ctx context.Context) (callerID, bool) {
+// ring. It reports the rings heard so far, the first one included since it
+// started the session, and false when the line stops ringing.
+func (s *session) waitCallerID(ctx context.Context) (callerID, int, bool) {
 	var id callerID
+	rings := 1
 	ring := time.NewTimer(s.config.RingTimeout)
 	defer ring.Stop()
 	wait := time.After(s.config.CallerIDWait)
 	for {
 		if id.number != "" && id.name != "" {
-			return id, true
+			return id, rings, true
 		}
 		select {
 		case <-ctx.Done():
-			return id, false
+			return id, rings, false
 		case <-ring.C:
-			return id, false
+			return id, rings, false
 		case <-wait:
-			return id, true
+			return id, rings, true
 		case event := <-s.events:
 			switch event.Type {
 			case modem.EventRinging:
-				return id, true
+				// The caller ID came too late: the call is already ringing again.
+				return id, rings + 1, true
 			case modem.EventCallerID:
 				id.add(event.Line)
 			}
 		}
 	}
+}
+
+// waitRings holds the call until the line has rung AnswerAfterRings times, so
+// that other phones on the line can answer first. It reports false when the
+// line stops ringing before that.
+func (s *session) waitRings(ctx context.Context, rings int) bool {
+	for ; rings < s.config.AnswerAfterRings; rings++ {
+		timer := time.NewTimer(s.config.RingTimeout)
+		ringing := false
+		for !ringing {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false
+			case <-timer.C:
+				s.log.Info("caller gave up while the line rang", zap.Int("rings", rings))
+				return false
+			case event := <-s.events:
+				ringing = event.Type == modem.EventRinging
+			}
+		}
+		timer.Stop()
+	}
+	return true
 }
 
 // ignoreRings waits for the line to stop ringing, so that a call which failed
@@ -94,13 +124,23 @@ func (s *session) ignoreRings(ctx context.Context) {
 
 // fromLine calls Asterisk for a call ringing on the line.
 func (s *session) fromLine(ctx context.Context) {
-	id, ringing := s.waitCallerID(ctx)
+	id, rings, ringing := s.waitCallerID(ctx)
 	if !ringing {
 		s.log.Info("caller gave up before the call was placed")
 		return
 	}
 	s.log.Info("call from the line", zap.String("number", id.number), zap.String("name", id.name),
 		zap.String("date", id.date), zap.String("time", id.time), zap.String("extension", s.config.Extension))
+	s.origin = id.number
+
+	if !s.waitRings(ctx, rings) {
+		return
+	}
+	if s.config.LineDial {
+		s.lineDial(ctx, id)
+		return
+	}
+	s.destination = s.config.Extension
 
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -181,7 +221,14 @@ func (s *session) fromLine(ctx context.Context) {
 func (s *session) toLine(ctx context.Context, call sip.Call) {
 	number := call.Number()
 	s.log.Info("call to the line", zap.String("number", number), zap.String("caller_id", call.CallerID()))
+	s.origin, s.destination = call.CallerID(), number
+	s.placeOnLine(ctx, call, number, false)
+}
 
+// placeOnLine dials number on the line and joins it to the SIP call. An
+// unanswered SIP call is answered once the line is dialed. An answered one, as
+// with the IVR, hears the busy tone when the line cannot be dialed.
+func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string, answered bool) {
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	watching := make(chan struct{})
@@ -210,14 +257,21 @@ func (s *session) toLine(ctx context.Context, call sip.Call) {
 	if err != nil {
 		s.log.Warn("dialing on the line failed", zap.String("number", number), zap.Error(err))
 		s.release()
-		s.reject(call, statusFor(err))
+		if answered {
+			s.busyToCall(ctx, call)
+			s.hangup(call)
+		} else {
+			s.reject(call, statusFor(err))
+		}
 		return
 	}
 	// An analog line does not tell when the other side answers.
-	if err := call.Answer(); err != nil {
-		s.log.Warn("SIP answer failed", zap.Error(err))
-		s.release()
-		return
+	if !answered {
+		if err := call.Answer(); err != nil {
+			s.log.Warn("SIP answer failed", zap.Error(err))
+			s.release()
+			return
+		}
 	}
 	media, err := s.startAudio(ctx, call)
 	if err != nil {
@@ -242,7 +296,8 @@ func (s *session) answer(ctx context.Context, call sip.Call) (*audio, error) {
 	return media, nil
 }
 
-// talk runs an answered call until either side ends it, then releases both.
+// talk runs an answered call until either side ends it, the line hangs up or
+// the maximum duration passes, then releases both.
 func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 	started := time.Now()
 	s.log.Info("call connected")
@@ -254,6 +309,12 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 		s.log.Info("call finished", zap.Duration("duration", time.Since(started)))
 	}()
 
+	var limit <-chan time.Time
+	if s.config.MaxDuration > 0 {
+		timer := time.NewTimer(s.config.MaxDuration)
+		defer timer.Stop()
+		limit = timer.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -272,6 +333,9 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 		case number := <-call.Transfers():
 			media.stop()
 			s.transfer(ctx, number)
+			return
+		case <-limit:
+			s.log.Info("call reached the maximum duration", zap.Duration("maximum", s.config.MaxDuration))
 			return
 		}
 	}

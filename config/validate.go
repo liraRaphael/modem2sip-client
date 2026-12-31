@@ -9,6 +9,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -57,6 +58,13 @@ func (c *Data) Validate() error {
 	if c.ModemVoiceSampleRate != 8000 {
 		errs = append(errs, fmt.Errorf("MODEM_VOICE_SAMPLE_RATE must be 8000, got %d", c.ModemVoiceSampleRate))
 	}
+	if c.ModemCountryCode != "" && (len(c.ModemCountryCode) != 2 || strings.Trim(strings.ToUpper(c.ModemCountryCode), "0123456789ABCDEF") != "") {
+		errs = append(errs, fmt.Errorf("MODEM_COUNTRY_CODE must be two hex digits, got %q", c.ModemCountryCode))
+	}
+	number("MODEM_SILENCE_MODE", float64(c.ModemSilenceMode), -1, 255)
+	number("MODEM_VOICE_RX_GAIN", float64(c.ModemVoiceRxGain), -1, 255)
+	number("MODEM_VOICE_TX_GAIN", float64(c.ModemVoiceTxGain), -1, 255)
+	number("MODEM_VOICE_DTMF_DURATION", float64(c.ModemVoiceDTMFDuration), -1, 255)
 
 	if c.CallExtension == "" {
 		errs = append(errs, errors.New("CALL_EXTENSION cannot be empty"))
@@ -67,6 +75,37 @@ func (c *Data) Validate() error {
 	number("CALL_HALF_THRESHOLD", c.CallHalfThreshold, 1, 32767)
 	duration("CALL_HALF_HANG", c.CallHalfHang, 100*time.Millisecond, 10*time.Second)
 	number("CALL_DTMF_LEVEL", c.CallDTMFLevel, 100, 16000)
+
+	if c.CallRecordEnabled && c.CallRecordPath == "" {
+		errs = append(errs, errors.New("CALL_RECORD_PATH cannot be empty when CALL_RECORD_ENABLE is true"))
+	}
+	number("CALL_TONE_REFERENCE_HZ", c.CallToneReferenceHz, 200, 1000)
+	number("CALL_TONE_BPM", c.CallToneBPM, 20, 300)
+	number("CALL_TONE_LEVEL", c.CallToneLevel, 100, 16000)
+	number("CALL_DIAL_TONE_ON_BEATS", c.CallDialToneOnBeats, 0.0625, 16)
+	number("CALL_DIAL_TONE_OFF_BEATS", c.CallDialToneOffBeats, 0, 16)
+	number("CALL_BUSY_TONE_ON_BEATS", c.CallBusyToneOnBeats, 0.0625, 16)
+	number("CALL_BUSY_TONE_OFF_BEATS", c.CallBusyToneOffBeats, 0, 16)
+	duration("CALL_BUSY_TONE_DURATION", c.CallBusyToneDuration, 0, time.Minute)
+
+	number("CALL_IVR_MIN_NUMBER", float64(c.CallIVRMinNumber), 0, math.MaxInt32)
+	number("CALL_IVR_MAX_NUMBER", float64(c.CallIVRMaxNumber), float64(c.CallIVRMinNumber), math.MaxInt32)
+	number("CALL_IVR_MAX_DIGITS", float64(c.CallIVRMaxDigits), 1, 20)
+	oneOf("CALL_IVR_TERMINATOR", c.CallIVRTerminator, "#", "*")
+	duration("CALL_IVR_TIMEOUT", c.CallIVRTimeout, time.Second, 2*time.Minute)
+
+	if strings.Trim(c.CallLineDialPrefix, "0123456789") != "" {
+		errs = append(errs, fmt.Errorf("CALL_LINE_DIAL_PREFIX must hold only digits, got %q", c.CallLineDialPrefix))
+	}
+	number("CALL_LINE_DIAL_DIGITS", float64(c.CallLineDialDigits), float64(len(c.CallLineDialPrefix)+1), 20)
+	duration("CALL_LINE_DIAL_TIMEOUT", c.CallLineDialTimeout, time.Second, 2*time.Minute)
+	if c.CallLineDial && !strings.EqualFold(c.CallDuplex, "full") {
+		errs = append(errs, errors.New("CALL_LINE_DIAL_ENABLED needs CALL_DUPLEX=full"))
+	}
+
+	number("CALL_ANSWER_AFTER_RINGS", float64(c.CallAnswerAfterRings), 0, 20)
+	duration("CALL_MAX_DURATION", c.CallMaxDuration, 0, 24*time.Hour)
+	number("CALL_UNDERRUN_REPEATS", float64(c.CallUnderrunRepeats), 0, 10)
 
 	oneOf("SIP_TRANSPORT", c.SIPTransport, "udp", "tcp", "tls")
 	number("SIP_LOCAL_PORT", float64(c.SIPLocalPort), 0, 65535)

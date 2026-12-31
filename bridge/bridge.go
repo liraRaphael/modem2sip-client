@@ -61,6 +61,44 @@ type Config struct {
 	EarlyMedia    bool
 	DTMFDuration  time.Duration
 	DTMFLevel     float64
+
+	// MaxDuration ends a connected call after this time. Zero means no limit.
+	MaxDuration time.Duration
+	// UnderrunRepeats is how many times the last audio block is sent again when
+	// the modem reports an underrun. Zero disables it.
+	UnderrunRepeats int
+	// AnswerAfterRings holds a call from the line until the line has rung this
+	// many times, so that other phones on the line can answer first. Zero and one
+	// call Asterisk at once.
+	AnswerAfterRings int
+
+	// Recording writes each call to a WAV file in RecordPath. With RecordStereo
+	// the line is the left channel and Asterisk the right.
+	Recording    bool
+	RecordPath   string
+	RecordStereo bool
+
+	// Tones are the dial tone and the busy tone.
+	Tones ToneConfig
+
+	// IVRExtension is the number that starts the IVR: calls from Asterisk to it
+	// collect digits before the line is dialed. Empty disables the IVR. The digits
+	// are dialed when they are between IVRMin and IVRMax, and at most IVRMaxDigits
+	// long, ended by IVRTerminator or by IVRTimeout between keys.
+	IVRExtension  string
+	IVRMin        int
+	IVRMax        int
+	IVRMaxDigits  int
+	IVRTerminator byte
+	IVRTimeout    time.Duration
+
+	// LineDial lets a caller on the line dial an extension of Asterisk: it hears
+	// dial tone and presses LineDialDigits keys that start with LineDialPrefix.
+	// Each key must come within LineDialTimeout.
+	LineDial        bool
+	LineDialPrefix  string
+	LineDialDigits  int
+	LineDialTimeout time.Duration
 }
 
 // Bridge handles one call at a time, as there is one phone line.
@@ -182,6 +220,8 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			case done != nil:
 				b.log.Info("line busy", zap.String("number", call.Number()))
 				b.reject(call, statusBusy)
+			case b.config.IVRExtension != "" && call.Number() == b.config.IVRExtension:
+				start(func(ctx context.Context, s *session) { s.ivr(ctx, call) })
 			default:
 				start(func(ctx context.Context, s *session) { s.toLine(ctx, call) })
 			}

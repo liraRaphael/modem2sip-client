@@ -231,7 +231,46 @@ func bridgeConfig(cfg *config.Data) bridge.Config {
 		EarlyMedia:    cfg.CallEarlyMedia,
 		DTMFDuration:  cfg.SIPDTMFDuration,
 		DTMFLevel:     cfg.CallDTMFLevel,
+
+		MaxDuration:      cfg.CallMaxDuration,
+		UnderrunRepeats:  cfg.CallUnderrunRepeats,
+		AnswerAfterRings: cfg.CallAnswerAfterRings,
+
+		Recording:    cfg.CallRecordEnabled,
+		RecordPath:   cfg.CallRecordPath,
+		RecordStereo: cfg.CallRecordStereo,
+
+		Tones: bridge.ToneConfig{
+			ReferenceHz: cfg.CallToneReferenceHz,
+			Tempo:       cfg.CallToneBPM,
+			Level:       cfg.CallToneLevel,
+			DialOn:      cfg.CallDialToneOnBeats,
+			DialOff:     cfg.CallDialToneOffBeats,
+			BusyOn:      cfg.CallBusyToneOnBeats,
+			BusyOff:     cfg.CallBusyToneOffBeats,
+			BusyFor:     cfg.CallBusyToneDuration,
+		},
+
+		IVRExtension:  cfg.CallIVRExtension,
+		IVRMin:        cfg.CallIVRMinNumber,
+		IVRMax:        cfg.CallIVRMaxNumber,
+		IVRMaxDigits:  cfg.CallIVRMaxDigits,
+		IVRTerminator: firstByte(cfg.CallIVRTerminator),
+		IVRTimeout:    cfg.CallIVRTimeout,
+
+		LineDial:        cfg.CallLineDial,
+		LineDialPrefix:  cfg.CallLineDialPrefix,
+		LineDialDigits:  cfg.CallLineDialDigits,
+		LineDialTimeout: cfg.CallLineDialTimeout,
 	}
+}
+
+// firstByte returns the first byte of s, or zero when s is empty.
+func firstByte(s string) byte {
+	if s == "" {
+		return 0
+	}
+	return s[0]
 }
 
 // serialMode maps the configuration to the serial port parameters.
@@ -273,6 +312,21 @@ func setupModem(cfg *config.Data, m modem.Modem) error {
 			add(func() error { return line.SetVoiceCodec(cfg.ModemVoiceCodec, cfg.ModemVoiceSampleRate) })
 		}
 		add(func() error { return line.SetCallerID(cfg.ModemCallerID) })
+		if cfg.ModemCountryCode != "" {
+			add(func() error { return line.SetCountryCode(cfg.ModemCountryCode) })
+		}
+		if cfg.ModemSilenceMode >= 0 {
+			add(func() error { return line.SetSilenceDetection(cfg.ModemSilenceMode, cfg.ModemSilenceDetection) })
+		}
+		if cfg.ModemVoiceRxGain >= 0 {
+			add(func() error { return line.SetRxGain(cfg.ModemVoiceRxGain) })
+		}
+		if cfg.ModemVoiceTxGain >= 0 {
+			add(func() error { return line.SetTxGain(cfg.ModemVoiceTxGain) })
+		}
+		if cfg.ModemVoiceDTMFDuration >= 0 {
+			add(func() error { return line.SetDTMFDuration(cfg.ModemVoiceDTMFDuration) })
+		}
 	case lineGSM:
 		line := at.NewATGsm(m)
 		commands = line

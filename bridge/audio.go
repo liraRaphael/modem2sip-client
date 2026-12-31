@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -30,14 +31,23 @@ const (
 
 // audio carries the sound of a call between the modem and SIP.
 type audio struct {
-	s      *session
-	call   sip.Call
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	ended  chan string // why the line side ended
-	keys   chan byte   // pressed on the line, to send to Asterisk
+	s        *session
+	call     sip.Call
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+	ended    chan string   // why the line side ended
+	keys     chan byte     // pressed on the line, to send to Asterisk
+	underrun chan struct{} // the modem ran out of audio to send
+	rec      *recorder     // nil when the call is not recorded
+	closeRec sync.Once
 }
+
+// writerFunc adapts a function to io.Writer.
+type writerFunc func(p []byte) (int, error)
+
+// Write implements io.Writer.
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // end reports why the line side ended. It does not block; only the first pending reason is kept.
 func (a *audio) end(reason string) {
@@ -48,16 +58,47 @@ func (a *audio) end(reason string) {
 }
 
 // stop may be called more than once. In full duplex the SIP call must have
-// ended, or the context canceled, for the goroutines to finish.
+// ended, or the context canceled, for the goroutines to finish. The recording,
+// if any, is closed once they have finished writing to it.
 func (a *audio) stop() {
 	a.cancel()
 	a.wg.Wait()
+	a.closeRec.Do(func() {
+		if a.rec == nil {
+			return
+		}
+		if err := a.rec.Close(); err != nil {
+			a.s.log.Warn("recording was not saved correctly", zap.Error(err))
+		}
+	})
+}
+
+// startRecording opens the WAV file of the call. A failure is logged and the
+// call goes on without a recording.
+func (s *session) startRecording() *recorder {
+	start := time.Now()
+	path := filepath.Join(s.config.RecordPath, recordingName(start, s.origin, s.destination))
+	rec, err := newRecorder(path, s.config.RecordStereo)
+	if err != nil {
+		s.log.Error("could not record the call", zap.Error(err))
+		return nil
+	}
+	s.log.Info("recording the call", zap.String("file", path))
+	return rec
 }
 
 // startAudio puts the modem in voice data mode and joins both sides.
 func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	a := &audio{s: s, call: call, ctx: ctx, cancel: cancel, ended: make(chan string, 1), keys: make(chan byte, 32)}
+	a := &audio{
+		s: s, call: call, ctx: ctx, cancel: cancel,
+		ended:    make(chan string, 1),
+		keys:     make(chan byte, 32),
+		underrun: make(chan struct{}, 1),
+	}
+	if s.config.Recording {
+		a.rec = s.startRecording()
+	}
 
 	open := s.line.Duplex
 	if s.config.HalfDuplex {
@@ -66,6 +107,7 @@ func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error)
 	stream, err := open(ctx)
 	if err != nil {
 		cancel()
+		a.stop()
 		return nil, err
 	}
 
@@ -74,7 +116,11 @@ func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error)
 	a.wg.Go(func() { a.sendKeys() })
 	a.wg.Go(func() {
 		// Line to Asterisk.
-		_, err := io.Copy(call, filters.Receive(&decoder{src: fromLine, format: s.config.Format}))
+		var source io.Reader = filters.Receive(&decoder{src: fromLine, format: s.config.Format})
+		if a.rec != nil {
+			source = io.TeeReader(source, writerFunc(a.rec.writeLine))
+		}
+		_, err := io.Copy(call, source)
 		if err != nil && !errors.Is(err, sip.ErrCallEnded) {
 			s.log.Debug("audio to Asterisk stopped", zap.Error(err))
 		}
@@ -119,6 +165,11 @@ func (a *audio) voiceEvent(event modem.VoiceEvent) {
 		default:
 			a.s.log.Warn("DTMF from the line dropped")
 		}
+	case modem.VoiceUnderrun:
+		select {
+		case a.underrun <- struct{}{}:
+		default: // one resend is already pending
+		}
 	case modem.VoiceBusy, modem.VoiceDialTone, modem.VoiceLoopBreak:
 		a.end(string(event.Type))
 	case modem.VoiceSilence:
@@ -153,6 +204,7 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 		lastVoice    time.Time
 		tones        = toneGenerator{duration: config.DTMFDuration, level: config.DTMFLevel}
 		frame        = make([]byte, frameBytes)
+		last         []byte // the last block sent to the line, sent again on underrun
 	)
 	var pumped <-chan struct{}
 	if stream != nil {
@@ -224,6 +276,19 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 		case <-ended:
 			a.end("voice stream ended")
 			return
+		case <-a.underrun:
+			// The modem ran out of audio: send the last block again, the closest
+			// to what the line should hear.
+			if last == nil || (config.HalfDuplex && !transmitting) {
+				continue
+			}
+			for range config.UnderrunRepeats {
+				if _, err := stream.Write(last); err != nil {
+					log.Warn("could not resend audio to the line", zap.Error(err))
+					a.end("modem write failed")
+					return
+				}
+			}
 		case digit := <-a.call.DTMF():
 			log.Info("DTMF from Asterisk", zap.String("digit", string(digit)))
 			tones.queue(digit)
@@ -233,6 +298,9 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 			}
 			samples := toSamples(chunk)
 			toneActive := tones.mix(samples)
+			if a.rec != nil {
+				a.rec.writeRemote(samples)
+			}
 			if config.HalfDuplex {
 				if toneActive || level(samples) > config.HalfThreshold {
 					lastVoice = time.Now()
@@ -246,7 +314,8 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 					continue
 				}
 			}
-			if _, err := stream.Write(encode(samples, config.Format)); err != nil {
+			last = encode(samples, config.Format)
+			if _, err := stream.Write(last); err != nil {
 				log.Warn("could not send audio to the line", zap.Error(err))
 				a.end("modem write failed")
 				return

@@ -119,6 +119,37 @@ func TestVoiceDuplex(t *testing.T) {
 	}
 }
 
+// TestVoiceUnderrun verifies that DLE u is reported as an underrun and is not audio.
+func TestVoiceUnderrun(t *testing.T) {
+	c, _ := newScript(func(w string) string {
+		if w == "AT+VTR\r" {
+			return "\r\nCONNECT\r\nab\x10uc"
+		}
+		return ""
+	}, Options{})
+	defer c.Close()
+
+	v, err := c.StartVoice(context.Background(), []byte("AT+VTR"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 3)
+	if _, err := io.ReadFull(v, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "abc" {
+		t.Errorf("audio %q, expected \"abc\"", got)
+	}
+	select {
+	case e := <-v.Events():
+		if e.Type != VoiceUnderrun || e.Code != 'u' {
+			t.Errorf("event %+v, expected an underrun", e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no event")
+	}
+}
+
 // TestVoiceTransmit verifies that a transmit stream starts and closes.
 func TestVoiceTransmit(t *testing.T) {
 	c, _ := newScript(func(w string) string {

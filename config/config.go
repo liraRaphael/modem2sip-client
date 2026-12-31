@@ -68,6 +68,14 @@ type (
 		ModemInitCommands   string        `env:"MODEM_INIT_COMMANDS,"`
 		ModemReconnectDelay time.Duration `env:"MODEM_RECONNECT_DELAY,5s"`
 
+		// Voice tuning, sent after the setup. A negative value does not send the command.
+		ModemCountryCode       string `env:"MODEM_COUNTRY_CODE,AE"`         // AT+GCI, two hex digits; empty does not send it
+		ModemSilenceMode       int    `env:"MODEM_SILENCE_MODE,128"`        // AT+VSD mode
+		ModemSilenceDetection  bool   `env:"MODEM_SILENCE_DETECTION,false"` // AT+VSD enable flag: false turns silence detection off
+		ModemVoiceRxGain       int    `env:"MODEM_VOICE_RX_GAIN,128"`       // AT+VGR, gain of the audio from the line
+		ModemVoiceTxGain       int    `env:"MODEM_VOICE_TX_GAIN,128"`       // AT+VGT, gain of the audio to the line
+		ModemVoiceDTMFDuration int    `env:"MODEM_VOICE_DTMF_DURATION,30"`  // AT+VTD, duration of the DTMF tones the modem detects
+
 		// Call control.
 		CallExtension       string        `env:"CALL_EXTENSION,s"`            // Asterisk extension for line calls
 		CallCallerIDWait    time.Duration `env:"CALL_CALLERID_WAIT,4s"`       // wait for the caller ID before dialing
@@ -79,6 +87,44 @@ type (
 		CallEarlyMedia      bool          `env:"CALL_EARLY_MEDIA,false"`      // answer the line on 183
 		CallTransferEnabled bool          `env:"CALL_TRANSFER_ENABLED,false"` // REFER as hook flash
 		CallDTMFLevel       float64       `env:"CALL_DTMF_LEVEL,6000"`        // amplitude of each tone
+
+		// Recording of the calls: one WAV file per call, named
+		// AAAAMMDD-HHMMSS_origin_to_destination.wav.
+		CallRecordEnabled bool   `env:"CALL_RECORD_ENABLE,false"`
+		CallRecordPath    string `env:"CALL_RECORD_PATH,recordings"` // directory, created when needed
+		CallRecordStereo  bool   `env:"CALL_RECORD_STEREO,true"`     // line on the left, Asterisk on the right; false mixes both
+
+		// Tones played to the caller. They are synthesized from notes: the MIDI
+		// number of A4 is 69, the tempo is in beats per minute and the durations
+		// in beats. The default, A4 at 60 BPM, makes one beat last one second.
+		CallToneReferenceHz  float64       `env:"CALL_TONE_REFERENCE_HZ,440"` // frequency of A4
+		CallToneBPM          float64       `env:"CALL_TONE_BPM,60"`
+		CallToneLevel        float64       `env:"CALL_TONE_LEVEL,8000"` // peak amplitude
+		CallDialToneOnBeats  float64       `env:"CALL_DIAL_TONE_ON_BEATS,2"`
+		CallDialToneOffBeats float64       `env:"CALL_DIAL_TONE_OFF_BEATS,2"`
+		CallBusyToneOnBeats  float64       `env:"CALL_BUSY_TONE_ON_BEATS,0.5"`
+		CallBusyToneOffBeats float64       `env:"CALL_BUSY_TONE_OFF_BEATS,0.5"`
+		CallBusyToneDuration time.Duration `env:"CALL_BUSY_TONE_DURATION,4s"` // how long the busy tone plays before the call ends
+
+		// IVR: a call from Asterisk to CALL_IVR_EXTENSION plays dial tone, collects
+		// digits up to the terminator and dials them on the line when they are in range.
+		CallIVRExtension  string        `env:"CALL_IVR_EXTENSION,"` // empty disables the IVR
+		CallIVRMinNumber  int           `env:"CALL_IVR_MIN_NUMBER,0"`
+		CallIVRMaxNumber  int           `env:"CALL_IVR_MAX_NUMBER,300"`
+		CallIVRMaxDigits  int           `env:"CALL_IVR_MAX_DIGITS,11"`
+		CallIVRTerminator string        `env:"CALL_IVR_TERMINATOR,#"` // # or *
+		CallIVRTimeout    time.Duration `env:"CALL_IVR_TIMEOUT,10s"`  // maximum wait for each key
+
+		// Line dial: a caller on the line hears dial tone and dials an extension of
+		// Asterisk. It needs full duplex, as the tone and the keys share the stream.
+		CallLineDial        bool          `env:"CALL_LINE_DIAL_ENABLED,false"`
+		CallLineDialPrefix  string        `env:"CALL_LINE_DIAL_PREFIX,1"` // digits the extension starts with
+		CallLineDialDigits  int           `env:"CALL_LINE_DIAL_DIGITS,4"`
+		CallLineDialTimeout time.Duration `env:"CALL_LINE_DIAL_TIMEOUT,10s"` // maximum wait for each key
+
+		CallAnswerAfterRings int           `env:"CALL_ANSWER_AFTER_RINGS,0"` // rings before Asterisk is called; 0 or 1 calls at once
+		CallMaxDuration      time.Duration `env:"CALL_MAX_DURATION,180s"`    // 0 means no limit
+		CallUnderrunRepeats  int           `env:"CALL_UNDERRUN_REPEATS,2"`   // times the last audio block is sent again on underrun; 0 disables
 
 		// Asterisk account. Server and username are required.
 		SIPServer             string        `env:"SIP_SERVER,"`

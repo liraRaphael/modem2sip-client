@@ -55,6 +55,12 @@ func TestCommands(t *testing.T) {
 		{gsm.Hangup, "AT+CHUP"},
 		{func() error { return gsm.EnterPIN("1234") }, `AT+CPIN="1234"`},
 		{func() error { return gsm.SetCallerID(true) }, "AT+CLIP=1"},
+		{func() error { return fixed.SetCountryCode("ae") }, "AT+GCI=AE"},
+		{func() error { return fixed.SetSilenceDetection(128, false) }, "AT+VSD=128,0"},
+		{func() error { return fixed.SetSilenceDetection(128, true) }, "AT+VSD=128,1"},
+		{func() error { return fixed.SetRxGain(128) }, "AT+VGR=128"},
+		{func() error { return fixed.SetTxGain(64) }, "AT+VGT=64"},
+		{func() error { return fixed.SetDTMFDuration(30) }, "AT+VTD=30"},
 	}
 
 	for _, test := range tests {
@@ -80,6 +86,24 @@ func TestResponses(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("response %q: error %v", response, err)
 		}
+	}
+}
+
+// TestInvalidVoiceTuning verifies that out of range voice settings never reach the modem.
+func TestInvalidVoiceTuning(t *testing.T) {
+	m := &mockModem{response: "OK"}
+	fixed := NewATFixedLine(m)
+
+	for _, err := range []error{
+		fixed.SetCountryCode("AEE"), fixed.SetCountryCode("ZZ"), fixed.SetCountryCode(""),
+		fixed.SetSilenceDetection(256, false), fixed.SetRxGain(-1), fixed.SetTxGain(256), fixed.SetDTMFDuration(-2),
+	} {
+		if err == nil {
+			t.Error("expected an error")
+		}
+	}
+	if m.command != "" {
+		t.Errorf("invalid setting reached the modem: %q", m.command)
 	}
 }
 

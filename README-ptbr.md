@@ -81,7 +81,7 @@ Variáveis `string` com valores fixos (por exemplo `LOG_LEVEL`) não diferenciam
 
 ### Preparação do modem
 
-Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESET=true`), `ATE0` (eco desligado), comandos de preparação da linha, `ATS0` (atendimento automático) e depois `MODEM_INIT_COMMANDS`.
+Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESET=true`), `ATE0` (eco desligado), comandos de preparação da linha (para `fxo`, também `AT+GCI`, `AT+VSD`, `AT+VGR`, `AT+VGT` e `AT+VTD`, cada um quando habilitado na tabela abaixo), `ATS0` (atendimento automático) e depois `MODEM_INIT_COMMANDS`.
 
 | Variável | Tipo | Padrão | Valores aceitos | Para quê |
 |---|---|---|---|---|
@@ -94,6 +94,12 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 | `MODEM_PIN` | `string` | vazia | 4 dígitos, normalmente | PIN do chip SIM. Usado só com `MODEM_LINE_TYPE=gsm`, e apenas se o SIM pedir (PIN errado pode bloquear o chip). Oculto nos logs. |
 | `MODEM_INIT_COMMANDS` | `string` | vazia | Comandos AT separados por `\|`, como `AT+VRN=0\|AT+VRX=...` | Comandos AT extras enviados depois da preparação, em ordem. Itens vazios são ignorados. Oculto nos logs, pois podem conter dados sensíveis. |
 | `MODEM_RECONNECT_DELAY` | `duration` | `5s` | `100ms` a `10m` | Tempo de espera antes de reabrir a porta serial após uma falha. Enquanto a porta está fechada, a API devolve `503`. |
+| `MODEM_COUNTRY_CODE` | `string` | `AE` | dois dígitos hexadecimais, ou vazio | País enviado com `AT+GCI` após a configuração. Vazio não envia o comando. |
+| `MODEM_SILENCE_MODE` | `int` | `128` | `-1` a `255` | Modo de `AT+VSD=modo,habilitado`. `-1` não envia o comando. |
+| `MODEM_SILENCE_DETECTION` | `bool` | `false` | `true`, `false` | Flag de habilitação do `AT+VSD`. `false` desliga a detecção de silêncio do modem. Necessária para `CALL_SILENCE_HANGUP` funcionar. |
+| `MODEM_VOICE_RX_GAIN` | `int` | `128` | `-1` a `255` | Ganho do áudio vindo da linha, `AT+VGR`. `-1` não envia o comando. Confira a escala no manual do modem. |
+| `MODEM_VOICE_TX_GAIN` | `int` | `128` | `-1` a `255` | Ganho do áudio enviado à linha, `AT+VGT`. `-1` não envia o comando. |
+| `MODEM_VOICE_DTMF_DURATION` | `int` | `30` | `-1` a `255` | Duração dos tons DTMF que o modem detecta, `AT+VTD`. `-1` não envia o comando. |
 
 ### Controle da chamada
 
@@ -109,6 +115,30 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 | `CALL_EARLY_MEDIA` | `bool` | `false` | `true`, `false` | Atende a linha quando o Asterisk envia `183` (mídia antecipada), antes de a chamada ser atendida. A ligação pode começar a ser cobrada antes. |
 | `CALL_TRANSFER_ENABLED` | `bool` | `false` | `true`, `false` | Aceita `REFER` (transferência). A transferência é feita como flash de gancho seguido do número discado na linha. Útil atrás de um PABX. |
 | `CALL_DTMF_LEVEL` | `float64` | `6000` | `100` a `16000` | Amplitude de cada tom DTMF enviado para a linha (teclas pressionadas do lado do Asterisk). |
+| `CALL_RECORD_ENABLE` | `bool` | `false` | `true`, `false` | Grava cada chamada em um arquivo WAV chamado `AAAAMMDD-HHMMSS_origem_to_destino.wav`. |
+| `CALL_RECORD_PATH` | `string` | `recordings` | qualquer diretório | Onde as gravações são salvas. O diretório é criado quando necessário. |
+| `CALL_RECORD_STEREO` | `bool` | `true` | `true`, `false` | `true`: a linha no canal esquerdo e o Asterisk no direito. `false`: os dois são misturados em um canal. |
+| `CALL_TONE_REFERENCE_HZ` | `float64` | `440` | `200` a `1000` | Frequência do A4 (nota MIDI 69), referência dos tons. |
+| `CALL_TONE_BPM` | `float64` | `60` | `20` a `300` | Andamento dos tons, em batidas por minuto. A 60 BPM, uma batida dura um segundo. |
+| `CALL_TONE_LEVEL` | `float64` | `8000` | `100` a `16000` | Amplitude de pico dos tons. |
+| `CALL_DIAL_TONE_ON_BEATS` | `float64` | `2` | `0.0625` a `16` | Tom de discagem: batidas com som em cada ciclo. |
+| `CALL_DIAL_TONE_OFF_BEATS` | `float64` | `2` | `0` a `16` | Tom de discagem: batidas de silêncio em cada ciclo. |
+| `CALL_BUSY_TONE_ON_BEATS` | `float64` | `0.5` | `0.0625` a `16` | Tom de ocupado: batidas com som em cada ciclo. |
+| `CALL_BUSY_TONE_OFF_BEATS` | `float64` | `0.5` | `0` a `16` | Tom de ocupado: batidas de silêncio em cada ciclo. |
+| `CALL_BUSY_TONE_DURATION` | `duration` | `4s` | `0s` a `1m` | Por quanto tempo o tom de ocupado toca antes de a chamada terminar. |
+| `CALL_IVR_EXTENSION` | `string` | vazio | qualquer número | Número do Asterisk que inicia a URA: as chamadas para ele tocam o tom de discagem, coletam dígitos até o terminador e discam na linha. Vazio desliga a URA. |
+| `CALL_IVR_MIN_NUMBER` | `int` | `0` | `0` a `2147483647` | Menor número que a URA aceita. |
+| `CALL_IVR_MAX_NUMBER` | `int` | `300` | até `2147483647` | Maior número que a URA aceita. Números fora da faixa ouvem o tom de ocupado. |
+| `CALL_IVR_MAX_DIGITS` | `int` | `11` | `1` a `20` | Máximo de dígitos que a URA coleta. |
+| `CALL_IVR_TERMINATOR` | `string` | `#` | `#` ou `*` | Tecla que encerra os dígitos. Ela não é discada. |
+| `CALL_IVR_TIMEOUT` | `duration` | `10s` | `1s` a `2m` | Espera máxima por cada tecla. |
+| `CALL_LINE_DIAL_ENABLED` | `bool` | `false` | `true`, `false` | Quem liga pela linha ouve o tom de discagem e disca um ramal do Asterisk. Exige `CALL_DUPLEX=full`. |
+| `CALL_LINE_DIAL_PREFIX` | `string` | `1` | somente dígitos, ou vazio | Dígitos com que o ramal começa. |
+| `CALL_LINE_DIAL_DIGITS` | `int` | `4` | tamanho do prefixo + 1 a `20` | Quantidade de dígitos que quem liga discará. |
+| `CALL_LINE_DIAL_TIMEOUT` | `duration` | `10s` | `1s` a `2m` | Espera máxima por cada tecla. |
+| `CALL_ANSWER_AFTER_RINGS` | `int` | `0` | `0` a `20` | Toques antes de chamar o Asterisk, para que outros telefones da linha atendam antes. `0` ou `1` chamam logo. Se a linha parar de tocar antes, a chamada é descartada. |
+| `CALL_MAX_DURATION` | `duration` | `180s` | `0s` (sem limite) a `24h` | Encerra uma chamada atendida depois desse tempo. |
+| `CALL_UNDERRUN_REPEATS` | `int` | `2` | `0` a `10` | Quando o modem fica sem áudio para enviar (`<DLE>u`), o último bloco é reenviado essas vezes. `0` desliga. |
 
 ### SIP
 
@@ -251,12 +281,24 @@ O modem trabalha em PCM de 8 bits sem sinal a 8 kHz (`AT+VSM=1,8000`), que o pro
 
 As teclas da linha chegam como códigos `<DLE>` e seguem por RTP (ou SIP INFO). As teclas do Asterisk são geradas como tons dentro do áudio, para não interromper o fluxo de voz.
 
+### Fluxos de chamada
+
+- **Linha → Asterisk:** quando a linha toca, o programa espera `CALL_ANSWER_AFTER_RINGS` toques, se definido, para que outros telefones da linha atendam antes. Depois liga para `CALL_EXTENSION`. Com `CALL_LINE_DIAL_ENABLED=true`, ele atende a linha, toca o tom de discagem e coleta `CALL_LINE_DIAL_DIGITS` dígitos que começam com `CALL_LINE_DIAL_PREFIX`; esse ramal é então chamado. Ramal inválido recebe o tom de ocupado.
+- **Asterisk → linha:** uma chamada para `CALL_IVR_EXTENSION` é atendida pelo programa, que toca o tom de discagem, coleta dígitos até `CALL_IVR_TERMINATOR` e os disca na linha quando estão na faixa. As demais chamadas são discadas diretamente na linha. Se a linha estiver ocupada ou o número estiver fora da faixa, quem ligou ouve o tom de ocupado por `CALL_BUSY_TONE_DURATION`.
+- **Tons:** os tons de discagem e de ocupado são sintetizados a partir de notas: A4 em `CALL_TONE_REFERENCE_HZ`, andamento `CALL_TONE_BPM` e durações em batidas. Com os padrões, a discagem toca 2 s ligada e 2 s desligada, e o ocupado 0,5 s ligado e 0,5 s desligado, a 60 BPM.
+- **Duração máxima:** uma chamada atendida termina depois de `CALL_MAX_DURATION`.
+- **Gravação:** com `CALL_RECORD_ENABLE=true`, cada chamada é gravada em `CALL_RECORD_PATH` como `AAAAMMDD-HHMMSS_origem_to_destino.wav`, PCM de 16 bits a 8 kHz. Numa chamada vinda da linha, a origem é o número de quem ligou; numa chamada do Asterisk, é o identificador de chamada. O destino é o ramal ou o número discado. Os tons e os dígitos da URA não são gravados.
+- **Underrun:** quando o modem avisa `<DLE>u` (sem áudio para enviar), o último bloco de áudio é reenviado `CALL_UNDERRUN_REPEATS` vezes.
+
 ## Limitações
 
 - A linha analógica não avisa quando o outro lado atende: a chamada é dada como atendida logo após a discagem. Se o `ATD` demorar a voltar, ajuste os tempos de toque do modem (`MODEM_INIT_COMMANDS=AT+VRN=0`).
 - O desligamento pela linha depende do que o modem detecta (tom de ocupado ou de discagem, interrupção de corrente e, opcionalmente, silêncio).
 - Em GSM (`MODEM_LINE_TYPE=gsm`) só há a preparação do modem e comandos AT; as chamadas não têm áudio e não são conectadas.
 - Só G.711. Não há codecs de banda larga.
+- A discagem pela linha exige full duplex (`CALL_DUPLEX=full`). Enquanto o Asterisk toca o ramal, quem ligou ouve silêncio, pois ainda não há tom de chamada (ringback).
+- `CALL_ANSWER_AFTER_RINGS` não percebe quando outro telefone atende. Ele só nota quando os toques param, dentro de `CALL_RING_TIMEOUT`.
+- `CALL_SILENCE_HANGUP` só funciona com `MODEM_SILENCE_DETECTION=true`.
 
 ## Testes
 

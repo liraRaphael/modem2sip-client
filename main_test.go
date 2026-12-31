@@ -53,8 +53,16 @@ func TestSetupModem(t *testing.T) {
 		{
 			name: "fxo",
 			cfg: config.Data{ModemLineType: "fxo", ModemReset: true, ModemCallerID: true,
-				ModemVoiceCodec: 1, ModemVoiceSampleRate: 8000, ModemInitCommands: "ATM0 | AT+VLS=0"},
+				ModemVoiceCodec: 1, ModemVoiceSampleRate: 8000, ModemInitCommands: "ATM0 | AT+VLS=0",
+				ModemSilenceMode: -1, ModemVoiceRxGain: -1, ModemVoiceTxGain: -1, ModemVoiceDTMFDuration: -1},
 			want: []string{"ATZ", "ATE0", "AT+FCLASS=8", "AT+VSM=1,8000", "AT+VCID=1", "ATS0=0", "ATM0", "AT+VLS=0"},
+		},
+		{
+			name: "fxo voice tuning",
+			cfg: config.Data{ModemLineType: "fxo", ModemCallerID: false, ModemVoiceCodec: -1,
+				ModemCountryCode: "ae", ModemSilenceMode: 128, ModemSilenceDetection: false,
+				ModemVoiceRxGain: 100, ModemVoiceTxGain: -1, ModemVoiceDTMFDuration: 30},
+			want: []string{"ATE0", "AT+FCLASS=8", "AT+VCID=0", "AT+GCI=AE", "AT+VSD=128,0", "AT+VGR=100", "AT+VTD=30", "ATS0=0"},
 		},
 		{
 			name:      "locked gsm",

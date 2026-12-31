@@ -81,7 +81,7 @@ Enumerated `string` variables (for example `LOG_LEVEL`) are case-insensitive.
 
 ### Modem setup
 
-Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODEM_RESET=true`), `ATE0` (echo off), line setup commands, `ATS0` (auto-answer), and then `MODEM_INIT_COMMANDS`.
+Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODEM_RESET=true`), `ATE0` (echo off), line setup commands (for `fxo`, also `AT+GCI`, `AT+VSD`, `AT+VGR`, `AT+VGT` and `AT+VTD`, each one when enabled in the table below), `ATS0` (auto-answer), and then `MODEM_INIT_COMMANDS`.
 
 | Variable | Type | Default | Accepted values | Description |
 |---|---|---|---|---|
@@ -94,6 +94,12 @@ Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODE
 | `MODEM_PIN` | `string` | empty | 4 digits, usually | SIM PIN. Used only when `MODEM_LINE_TYPE=gsm`, and only if the SIM asks for it (a wrong PIN can block the card). Hidden in logs. |
 | `MODEM_INIT_COMMANDS` | `string` | empty | AT commands separated by `\|`, such as `AT+VRN=0\|AT+VRX=...` | Extra AT commands sent after setup, in order. Empty items are ignored. Hidden in logs, since they may contain sensitive data. |
 | `MODEM_RECONNECT_DELAY` | `duration` | `5s` | `100ms` to `10m` | Time to wait before reopening the serial port after a failure. While the port is closed, the API returns `503`. |
+| `MODEM_COUNTRY_CODE` | `string` | `AE` | two hex digits, or empty | Country sent with `AT+GCI` after the setup. Empty does not send it. |
+| `MODEM_SILENCE_MODE` | `int` | `128` | `-1` to `255` | Mode of `AT+VSD=mode,enabled`. `-1` does not send the command. |
+| `MODEM_SILENCE_DETECTION` | `bool` | `false` | `true`, `false` | Enable flag of `AT+VSD`. `false` turns the modem's silence detection off. Needed for `CALL_SILENCE_HANGUP` to work. |
+| `MODEM_VOICE_RX_GAIN` | `int` | `128` | `-1` to `255` | Gain of the audio from the line, `AT+VGR`. `-1` does not send the command. Check the scale in the modem manual. |
+| `MODEM_VOICE_TX_GAIN` | `int` | `128` | `-1` to `255` | Gain of the audio to the line, `AT+VGT`. `-1` does not send the command. |
+| `MODEM_VOICE_DTMF_DURATION` | `int` | `30` | `-1` to `255` | Duration of the DTMF tones the modem detects, `AT+VTD`. `-1` does not send the command. |
 
 ### Call control
 
@@ -109,6 +115,30 @@ Commands sent to the modem when it starts, in this order: `ATZ` (reset, if `MODE
 | `CALL_EARLY_MEDIA` | `bool` | `false` | `true`, `false` | Answers the line when Asterisk sends `183` (early media), before the call is answered. The call may start being billed earlier. |
 | `CALL_TRANSFER_ENABLED` | `bool` | `false` | `true`, `false` | Accepts `REFER` (transfer). The transfer is done as a hook flash followed by the dialed number on the line. Useful behind a PABX. |
 | `CALL_DTMF_LEVEL` | `float64` | `6000` | `100` to `16000` | Amplitude of each DTMF tone sent to the line (keys pressed on the Asterisk side). |
+| `CALL_RECORD_ENABLE` | `bool` | `false` | `true`, `false` | Records each call to a WAV file named `AAAAMMDD-HHMMSS_origin_to_destination.wav`. |
+| `CALL_RECORD_PATH` | `string` | `recordings` | any directory | Where the recordings are saved. The directory is created when needed. |
+| `CALL_RECORD_STEREO` | `bool` | `true` | `true`, `false` | `true`: the line is the left channel and Asterisk the right. `false`: both are mixed into one channel. |
+| `CALL_TONE_REFERENCE_HZ` | `float64` | `440` | `200` to `1000` | Frequency of A4 (MIDI note 69), the reference of the tones. |
+| `CALL_TONE_BPM` | `float64` | `60` | `20` to `300` | Tempo of the tones in beats per minute. At 60 BPM a beat lasts one second. |
+| `CALL_TONE_LEVEL` | `float64` | `8000` | `100` to `16000` | Peak amplitude of the tones. |
+| `CALL_DIAL_TONE_ON_BEATS` | `float64` | `2` | `0.0625` to `16` | Dial tone: beats of sound in each cycle. |
+| `CALL_DIAL_TONE_OFF_BEATS` | `float64` | `2` | `0` to `16` | Dial tone: beats of silence in each cycle. |
+| `CALL_BUSY_TONE_ON_BEATS` | `float64` | `0.5` | `0.0625` to `16` | Busy tone: beats of sound in each cycle. |
+| `CALL_BUSY_TONE_OFF_BEATS` | `float64` | `0.5` | `0` to `16` | Busy tone: beats of silence in each cycle. |
+| `CALL_BUSY_TONE_DURATION` | `duration` | `4s` | `0s` to `1m` | How long the busy tone plays before the call ends. |
+| `CALL_IVR_EXTENSION` | `string` | empty | any number | Asterisk number that starts the IVR: its calls play dial tone, collect digits up to the terminator and dial them on the line. Empty disables the IVR. |
+| `CALL_IVR_MIN_NUMBER` | `int` | `0` | `0` to `2147483647` | Lowest number the IVR accepts. |
+| `CALL_IVR_MAX_NUMBER` | `int` | `300` | up to `2147483647` | Highest number the IVR accepts. Numbers out of range hear the busy tone. |
+| `CALL_IVR_MAX_DIGITS` | `int` | `11` | `1` to `20` | Most digits the IVR collects. |
+| `CALL_IVR_TERMINATOR` | `string` | `#` | `#` or `*` | Key that ends the digits. It is not dialed. |
+| `CALL_IVR_TIMEOUT` | `duration` | `10s` | `1s` to `2m` | Maximum wait for each key. |
+| `CALL_LINE_DIAL_ENABLED` | `bool` | `false` | `true`, `false` | A caller on the line hears dial tone and dials an extension of Asterisk. Needs `CALL_DUPLEX=full`. |
+| `CALL_LINE_DIAL_PREFIX` | `string` | `1` | digits only, or empty | Digits the extension starts with. |
+| `CALL_LINE_DIAL_DIGITS` | `int` | `4` | prefix length + 1 to `20` | Number of digits the caller dials. |
+| `CALL_LINE_DIAL_TIMEOUT` | `duration` | `10s` | `1s` to `2m` | Maximum wait for each key. |
+| `CALL_ANSWER_AFTER_RINGS` | `int` | `0` | `0` to `20` | Rings before Asterisk is called, so other phones on the line can answer first. `0` or `1` calls at once. If the line stops ringing first, the call is dropped. |
+| `CALL_MAX_DURATION` | `duration` | `180s` | `0s` (no limit) to `24h` | Ends a connected call after this time. |
+| `CALL_UNDERRUN_REPEATS` | `int` | `2` | `0` to `10` | When the modem runs out of audio to send (`<DLE>u`), the last block is sent again this many times. `0` disables it. |
 
 ### SIP
 
@@ -251,12 +281,24 @@ The modem works with 8-bit unsigned PCM at 8 kHz (`AT+VSM=1,8000`), which the pr
 
 Keys pressed on the line arrive as `<DLE>` codes and are sent over RTP (or SIP INFO). Keys pressed on Asterisk are generated as tones inside the audio, so as not to interrupt the voice stream.
 
+### Call flows
+
+- **Line → Asterisk:** when the line rings, the program waits for `CALL_ANSWER_AFTER_RINGS` rings, if set, so that other phones on the line can answer first. Then it calls `CALL_EXTENSION`. With `CALL_LINE_DIAL_ENABLED=true`, it answers the line instead, plays dial tone and collects `CALL_LINE_DIAL_DIGITS` digits that start with `CALL_LINE_DIAL_PREFIX`; that extension is then called. An invalid extension gets the busy tone.
+- **Asterisk → line:** a call to `CALL_IVR_EXTENSION` is answered by the program, which plays dial tone, collects digits up to `CALL_IVR_TERMINATOR` and dials them on the line when they are in range. Any other call is dialed on the line directly. If the line is busy, or the number is out of range, the caller hears the busy tone for `CALL_BUSY_TONE_DURATION`.
+- **Tones:** dial and busy tones are synthesized from notes: A4 at `CALL_TONE_REFERENCE_HZ`, tempo `CALL_TONE_BPM`, durations in beats. With the defaults, dial tone is 2 s on and 2 s off, and busy tone is 0.5 s on and 0.5 s off at 60 BPM.
+- **Maximum duration:** a connected call ends after `CALL_MAX_DURATION`.
+- **Recording:** with `CALL_RECORD_ENABLE=true`, each call is written to `CALL_RECORD_PATH` as `AAAAMMDD-HHMMSS_origin_to_destination.wav`, 8 kHz 16-bit PCM. For a call from the line, the origin is the caller number; for a call from Asterisk, it is the caller ID. The destination is the extension or the number dialed. Tones and IVR digits are not recorded.
+- **Underrun:** when the modem reports `<DLE>u` (no audio to send), the last audio block is sent again `CALL_UNDERRUN_REPEATS` times.
+
 ## Limitations
 
 - The analog line does not signal when the other side answers: the call is considered answered right after dialing. If `ATD` takes a long time to return, adjust the modem's ring timing (`MODEM_INIT_COMMANDS=AT+VRN=0`).
 - Hanging up from the line depends on what the modem detects (busy or dial tone, current interruption and, optionally, silence).
 - On GSM (`MODEM_LINE_TYPE=gsm`) there is only modem setup and AT commands; calls have no audio and are not connected.
 - Only G.711. There are no wideband codecs.
+- Line dial needs full duplex (`CALL_DUPLEX=full`). While Asterisk rings the extension, the caller on the line hears silence, since there is no ringback tone yet.
+- `CALL_ANSWER_AFTER_RINGS` cannot tell when another phone answers. It notices only when the rings stop, within `CALL_RING_TIMEOUT`.
+- `CALL_SILENCE_HANGUP` works only with `MODEM_SILENCE_DETECTION=true`.
 
 ## Tests
 

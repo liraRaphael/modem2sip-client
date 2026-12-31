@@ -9,6 +9,7 @@ package at
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/liraRaphael/modem2sip-client/modem"
 )
@@ -29,6 +30,17 @@ type ATFixedLine interface {
 
 	// SetCallerID turns caller ID reporting on or off.
 	SetCallerID(enabled bool) error
+
+	// SetCountryCode selects the country the modem is used in, as two hex digits (AT+GCI).
+	SetCountryCode(code string) error
+	// SetSilenceDetection sets the silence detection of the voice mode (AT+VSD).
+	SetSilenceDetection(mode int, enabled bool) error
+	// SetRxGain sets the gain of the audio received from the line (AT+VGR).
+	SetRxGain(gain int) error
+	// SetTxGain sets the gain of the audio sent to the line (AT+VGT).
+	SetTxGain(gain int) error
+	// SetDTMFDuration sets how long the modem takes to detect a DTMF key (AT+VTD).
+	SetDTMFDuration(duration int) error
 }
 
 // fixedLine implements ATFixedLine.
@@ -55,4 +67,44 @@ func (f *fixedLine) SetVoiceCodec(codec, sampleRate int) error {
 // SetCallerID sends AT+VCID.
 func (f *fixedLine) SetCallerID(enabled bool) error {
 	return f.run(fmt.Sprintf("AT+VCID=%d", flag(enabled)))
+}
+
+// SetCountryCode sends AT+GCI with the code in upper case, as the modem expects it.
+func (f *fixedLine) SetCountryCode(code string) error {
+	if len(code) != 2 || strings.Trim(strings.ToUpper(code), "0123456789ABCDEF") != "" {
+		return fmt.Errorf("invalid country code %q", code)
+	}
+	return f.run("AT+GCI=" + strings.ToUpper(code))
+}
+
+// SetSilenceDetection sends AT+VSD=mode,enabled.
+func (f *fixedLine) SetSilenceDetection(mode int, enabled bool) error {
+	if mode < 0 || mode > 255 {
+		return fmt.Errorf("invalid silence detection mode %d", mode)
+	}
+	return f.run(fmt.Sprintf("AT+VSD=%d,%d", mode, flag(enabled)))
+}
+
+// SetRxGain sends AT+VGR.
+func (f *fixedLine) SetRxGain(gain int) error {
+	if gain < 0 || gain > 255 {
+		return fmt.Errorf("invalid receive gain %d", gain)
+	}
+	return f.run(fmt.Sprintf("AT+VGR=%d", gain))
+}
+
+// SetTxGain sends AT+VGT.
+func (f *fixedLine) SetTxGain(gain int) error {
+	if gain < 0 || gain > 255 {
+		return fmt.Errorf("invalid transmit gain %d", gain)
+	}
+	return f.run(fmt.Sprintf("AT+VGT=%d", gain))
+}
+
+// SetDTMFDuration sends AT+VTD.
+func (f *fixedLine) SetDTMFDuration(duration int) error {
+	if duration < 0 || duration > 255 {
+		return fmt.Errorf("invalid DTMF duration %d", duration)
+	}
+	return f.run(fmt.Sprintf("AT+VTD=%d", duration))
 }
