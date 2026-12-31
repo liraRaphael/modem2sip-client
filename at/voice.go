@@ -37,7 +37,7 @@ type ATVoice interface {
 
 // SelectLine sends AT+VLS.
 func (f *fixedLine) SelectLine(label int) error {
-	return f.setting(fmt.Sprintf("AT+VLS=%d", label), "AT+VLS=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VLS=%d", label), "AT+VLS=?")
 }
 
 // SendTones sends AT+VTS with each tone separated by a comma.
@@ -45,7 +45,24 @@ func (f *fixedLine) SendTones(tones string) error {
 	if tones == "" || strings.Trim(tones, "0123456789*#ABCD!") != "" {
 		return fmt.Errorf("invalid tones %q", tones)
 	}
-	return f.run("AT+VTS=" + strings.Join(strings.Split(tones, ""), ","))
+	return f.voiceDo(func() error {
+		return f.run("AT+VTS=" + strings.Join(strings.Split(tones, ""), ","))
+	})
+}
+
+// trackedStream is a voice stream that tells its fixed line when it ends. Leaving
+// voice data returns the modem to command mode, so voice class is set again before
+// the next voice command.
+type trackedStream struct {
+	modem.VoiceStream
+	line *fixedLine
+}
+
+// Close ends the stream and marks voice class as needing to be set again.
+func (s *trackedStream) Close() error {
+	err := s.VoiceStream.Close()
+	s.line.setVoiceClass(false)
+	return err
 }
 
 // Receive starts a stream that reads the line audio.
@@ -66,7 +83,14 @@ func (f *fixedLine) Duplex(ctx context.Context) (modem.VoiceStream, error) {
 // stream starts voice data with the given command.
 func (f *fixedLine) stream(ctx context.Context, command string) (modem.VoiceStream, error) {
 	zap.L().Named("at").Info("starting voice stream", zap.String("command", command))
-	return f.modem.StartVoice(ctx, []byte(command))
+	if err := f.ensureVoiceClass(); err != nil {
+		return nil, err
+	}
+	s, err := f.modem.StartVoice(ctx, []byte(command))
+	if err != nil {
+		return nil, err
+	}
+	return &trackedStream{VoiceStream: s, line: f}, nil
 }
 
 // SendSMS sends a text message in text mode (3GPP TS 27.005).

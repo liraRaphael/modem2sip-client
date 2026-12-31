@@ -10,6 +10,7 @@ package at
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/liraRaphael/modem2sip-client/modem"
 )
@@ -48,27 +49,96 @@ type ATFixedLine interface {
 // fixedLine implements ATFixedLine.
 type fixedLine struct {
 	generic
+
+	mu         sync.Mutex
+	voiceClass bool // the modem is known to be in voice class (AT+FCLASS=8)
 }
 
 // NewATFixedLine returns the fixed line command set for m.
 func NewATFixedLine(m modem.Modem) ATFixedLine {
-	return &fixedLine{generic{modem: m}}
+	return &fixedLine{generic: generic{modem: m}}
 }
 
-// SetVoiceMode sends AT+FCLASS=8.
-func (f *fixedLine) SetVoiceMode() error { return f.setting("AT+FCLASS=8", "AT+FCLASS=?") }
+// setVoiceClass records whether the modem is in voice class.
+func (f *fixedLine) setVoiceClass(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.voiceClass = on
+}
+
+// inVoiceClass reports whether the modem is known to be in voice class.
+func (f *fixedLine) inVoiceClass() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.voiceClass
+}
+
+// ensureVoiceClass sets voice class when the modem is not known to be in it.
+func (f *fixedLine) ensureVoiceClass() error {
+	if f.inVoiceClass() {
+		return nil
+	}
+	return f.SetVoiceMode()
+}
+
+// voiceDo runs a command that needs voice class. If it fails, the modem may have
+// left voice class without this program knowing (for example after an ATZ sent
+// through the API), so voice class is set again and the command is retried once.
+func (f *fixedLine) voiceDo(command func() error) error {
+	if err := f.ensureVoiceClass(); err != nil {
+		return err
+	}
+	err := command()
+	if err == nil {
+		return nil
+	}
+	f.setVoiceClass(false)
+	if modeErr := f.ensureVoiceClass(); modeErr != nil {
+		return err
+	}
+	return command()
+}
+
+// voiceSetting is setting for a command that needs voice class.
+func (f *fixedLine) voiceSetting(command, query string) error {
+	return f.voiceDo(func() error { return f.setting(command, query) })
+}
+
+// SetVoiceMode sends AT+FCLASS=8 and remembers that the modem is in voice class.
+func (f *fixedLine) SetVoiceMode() error {
+	if err := f.setting("AT+FCLASS=8", "AT+FCLASS=?"); err != nil {
+		f.setVoiceClass(false)
+		return err
+	}
+	f.setVoiceClass(true)
+	return nil
+}
+
+// Reset sends ATZ, which leaves voice class; the next voice command sets it again.
+func (f *fixedLine) Reset() error {
+	f.setVoiceClass(false)
+	return f.generic.Reset()
+}
 
 // SupportedVoiceCodecs sends AT+VSM=? and returns the response as is.
-func (f *fixedLine) SupportedVoiceCodecs() (string, error) { return f.Send("AT+VSM=?") }
+func (f *fixedLine) SupportedVoiceCodecs() (string, error) {
+	var response string
+	err := f.voiceDo(func() error {
+		var err error
+		response, err = f.Send("AT+VSM=?")
+		return err
+	})
+	return response, err
+}
 
 // SetVoiceCodec sends AT+VSM; codec is the modem compression method number.
 func (f *fixedLine) SetVoiceCodec(codec, sampleRate int) error {
-	return f.setting(fmt.Sprintf("AT+VSM=%d,%d", codec, sampleRate), "AT+VSM=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VSM=%d,%d", codec, sampleRate), "AT+VSM=?")
 }
 
 // SetCallerID sends AT+VCID.
 func (f *fixedLine) SetCallerID(enabled bool) error {
-	return f.setting(fmt.Sprintf("AT+VCID=%d", flag(enabled)), "AT+VCID=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VCID=%d", flag(enabled)), "AT+VCID=?")
 }
 
 // SetCountryCode sends AT+GCI with the code in upper case, as the modem expects it.
@@ -87,7 +157,7 @@ func (f *fixedLine) SetSilenceDetection(sensitivity, interval int) error {
 	if interval < 0 || interval > 255 {
 		return fmt.Errorf("invalid silence detection interval %d", interval)
 	}
-	return f.setting(fmt.Sprintf("AT+VSD=%d,%d", sensitivity, interval), "AT+VSD=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VSD=%d,%d", sensitivity, interval), "AT+VSD=?")
 }
 
 // SetRxGain sends AT+VGR.
@@ -95,7 +165,7 @@ func (f *fixedLine) SetRxGain(gain int) error {
 	if gain < 0 || gain > 255 {
 		return fmt.Errorf("invalid receive gain %d", gain)
 	}
-	return f.setting(fmt.Sprintf("AT+VGR=%d", gain), "AT+VGR=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VGR=%d", gain), "AT+VGR=?")
 }
 
 // SetTxGain sends AT+VGT.
@@ -103,7 +173,7 @@ func (f *fixedLine) SetTxGain(gain int) error {
 	if gain < 0 || gain > 255 {
 		return fmt.Errorf("invalid transmit gain %d", gain)
 	}
-	return f.setting(fmt.Sprintf("AT+VGT=%d", gain), "AT+VGT=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VGT=%d", gain), "AT+VGT=?")
 }
 
 // SetDTMFDuration sends AT+VTD.
@@ -111,5 +181,5 @@ func (f *fixedLine) SetDTMFDuration(duration int) error {
 	if duration < 0 || duration > 255 {
 		return fmt.Errorf("invalid DTMF duration %d", duration)
 	}
-	return f.setting(fmt.Sprintf("AT+VTD=%d", duration), "AT+VTD=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VTD=%d", duration), "AT+VTD=?")
 }
