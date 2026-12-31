@@ -31,4 +31,10 @@ go.work.sum
 
 # Editor/IDE
 # .idea/
-# .vscode/
+.vscode/
+
+.rtk/
+.github/
+.claude/
+CLAUDE.md
+todo.md
