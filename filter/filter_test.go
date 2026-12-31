@@ -1,3 +1,9 @@
+/*
+File: filter_test.go
+Description: Tests of the individual filters, the stream reader and the Call pipeline, with helpers that generate test signals.
+Authors: liraRaphael and Claude (AI)
+*/
+
 package filter
 
 import (
@@ -10,6 +16,7 @@ import (
 	"time"
 )
 
+// noise returns n samples of reproducible Gaussian noise.
 func noise(seed uint64, n int, amplitude float64) []int16 {
 	r := rand.New(rand.NewPCG(seed, 1))
 	out := make([]int16, n)
@@ -19,6 +26,7 @@ func noise(seed uint64, n int, amplitude float64) []int16 {
 	return out
 }
 
+// tone returns n samples of a sine wave.
 func tone(n int, frequency, amplitude float64) []int16 {
 	out := make([]int16, n)
 	for i := range out {
@@ -27,6 +35,7 @@ func tone(n int, frequency, amplitude float64) []int16 {
 	return out
 }
 
+// rms returns the root mean square level of x.
 func rms(x []int16) float64 {
 	var sum float64
 	for _, v := range x {
@@ -44,32 +53,42 @@ func process(f Filter, x []int16) []int16 {
 	return out
 }
 
+// TestHighPass verifies that mains hum is removed and voice frequencies pass.
 func TestHighPass(t *testing.T) {
 	for _, test := range []struct{ frequency, low, high float64 }{
 		{50, 0, 0.1},
 		{1000, 0.95, 1.05},
 	} {
 		in := tone(SampleRate, test.frequency, 8000)
-		gain := rms(process(NewHighPass(), in)[4000:]) / rms(in[4000:])
+		gain := rms(process(NewHighPass(0), in)[4000:]) / rms(in[4000:])
 		if gain < test.low || gain > test.high {
 			t.Errorf("gain at %v Hz = %.3f", test.frequency, gain)
 		}
 	}
 }
 
+// TestGainControl verifies that speech is brought to the target level and silence is left alone.
 func TestGainControl(t *testing.T) {
 	for _, test := range []struct{ in, low, high float64 }{
 		{2000, 3500, 4500},  // raised
 		{20000, 3500, 4500}, // lowered
 		{100, 65, 75},       // silence is left alone
 	} {
-		out := process(NewGainControl(), tone(5*SampleRate, 500, test.in))
-		if got := rms(out[4*SampleRate:]); got < test.low || got > test.high {
+		in := tone(5*SampleRate, 500, test.in)
+		// Pauses, as in speech: a steady tone is not taken for voice.
+		for i := range in {
+			if i%8000 >= 6000 {
+				in[i] = 0
+			}
+		}
+		out := process(NewGainControl(GainConfig{}), in)
+		if got := rms(out[4*SampleRate+1600 : 4*SampleRate+6000]); got < test.low || got > test.high {
 			t.Errorf("amplitude %v: output RMS = %.0f", test.in, got)
 		}
 	}
 }
 
+// TestNoiseSuppressor verifies that steady noise is attenuated while speech is preserved.
 func TestNoiseSuppressor(t *testing.T) {
 	const n = 6 * SampleRate
 	in := noise(1, n, 500)
@@ -80,7 +99,7 @@ func TestNoiseSuppressor(t *testing.T) {
 			in[i] += speech[i]
 		}
 	}
-	out := process(NewNoiseSuppressor(), in)
+	out := process(NewNoiseSuppressor(NoiseConfig{}), in)
 
 	if ratio := rms(out[SampleRate:2*SampleRate]) / rms(in[SampleRate:2*SampleRate]); ratio > 0.35 {
 		t.Errorf("noise kept = %.2f", ratio)
@@ -105,6 +124,7 @@ func echoOf(sent []int16, delay int) []int16 {
 	return out
 }
 
+// TestEchoCanceller verifies echo removal before, during and after both sides talk at once.
 func TestEchoCanceller(t *testing.T) {
 	const n = 8 * SampleRate
 	sent := noise(1, n, 4000)
@@ -116,7 +136,7 @@ func TestEchoCanceller(t *testing.T) {
 		received[i] = clamp(float64(echo[i]) + float64(near[i]))
 	}
 
-	e := NewEchoCanceller(800, 512)
+	e := NewEchoCanceller(EchoConfig{Delay: 100 * time.Millisecond, Tail: 64 * time.Millisecond})
 	out := append([]int16(nil), received...)
 	for i := 0; i < n; i += 160 {
 		e.Reference(sent[i : i+160])
@@ -145,9 +165,10 @@ func TestEchoCanceller(t *testing.T) {
 	}
 }
 
+// TestEchoCancellerWithoutReference verifies that audio is unchanged when nothing was sent.
 func TestEchoCancellerWithoutReference(t *testing.T) {
 	in := noise(1, SampleRate, 3000)
-	out := process(NewEchoCanceller(100, 256), in)
+	out := process(NewEchoCanceller(EchoConfig{Delay: 12500 * time.Microsecond, Tail: 32 * time.Millisecond}), in)
 	for i := range in {
 		if in[i] != out[i] {
 			t.Fatalf("sample %d changed: %d to %d", i, in[i], out[i])
@@ -155,6 +176,7 @@ func TestEchoCancellerWithoutReference(t *testing.T) {
 	}
 }
 
+// TestReader verifies that the reader keeps data intact when samples are split between reads.
 func TestReader(t *testing.T) {
 	unchanged := filterFunc(func([]int16) {})
 	data := make([]byte, 1000)
@@ -171,8 +193,9 @@ func TestReader(t *testing.T) {
 	}
 }
 
+// TestCall verifies that both directions deliver all the audio, including what the filters held.
 func TestCall(t *testing.T) {
-	c := NewCall(Config{EchoDelay: 10 * time.Millisecond})
+	c := NewCall(Config{Echo: EchoConfig{Delay: 10 * time.Millisecond}})
 	data := make([]byte, 3200)
 
 	for name, stream := range map[string]io.Reader{
@@ -180,7 +203,8 @@ func TestCall(t *testing.T) {
 		"receive": c.Receive(bytes.NewReader(data)),
 	} {
 		got, err := io.ReadAll(stream)
-		if err != nil || !bytes.Equal(got, data) {
+		// The audio held by the noise suppressor comes out at the end.
+		if err != nil || !bytes.Equal(got, make([]byte, len(data)+2*windowSize)) {
 			t.Errorf("%s: silence gave %d bytes, %v", name, len(got), err)
 		}
 	}

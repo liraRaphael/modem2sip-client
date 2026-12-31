@@ -1,3 +1,10 @@
+/*
+File: config.go
+Description: Declares the application parameters and loads them from environment
+variables or a .env file.
+Authors: liraRaphael and Claude (AI)
+*/
+
 package config
 
 import (
@@ -6,18 +13,36 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 	"go.bug.st/serial"
 )
 
 type (
+	// BaudRate is the speed of the modem serial port, in bits per second.
 	BaudRate int
+	// DataBits is the number of data bits of each serial character.
 	DataBits int
-	Parity   serial.Parity
+	// Parity is the serial port parity mode, as numbered by serial.Parity.
+	Parity serial.Parity
+	// StopBits is the serial port stop bits mode, as numbered by serial.StopBits.
 	StopBits serial.StopBits
 
-	configData struct {
+	// Data holds every parameter of the application, read from the environment
+	// or from a .env file. An empty default means the parameter is optional.
+	Data struct {
+		LogLevel  string `env:"LOG_LEVEL,info"`     // debug, info, warn or error
+		LogFormat string `env:"LOG_FORMAT,console"` // console or json
+
+		// HTTP API for raw AT commands. It listens only on this machine by
+		// default, since whoever reaches it can dial on the phone line.
+		HTTPEnabled bool   `env:"HTTP_ENABLED,true"`
+		HTTPHost    string `env:"HTTP_HOST,127.0.0.1"`
+		HTTPPort    int    `env:"HTTP_PORT,8100"`
+		HTTPToken   string `env:"HTTP_TOKEN,"` // empty: no authentication
+
+		// Serial port.
 		ModemBaudRate BaudRate `env:"MODEM_BAUDRATE,115200"`
 		ModemDataBits DataBits `env:"MODEM_DATABITS,8"`
 		ModemParity   Parity   `env:"MODEM_PARITY,0"`
@@ -25,42 +50,139 @@ type (
 
 		ModemPortName string `env:"MODEM_PORTNAME"`
 
-		ModemEventsBufferSize int `env:"MODEM_EVENTS_BUFFER_SIZE,4096"`
+		ModemEventsBufferSize int           `env:"MODEM_EVENTS_BUFFER_SIZE,4096"`
+		ModemReadBufferSize   int           `env:"MODEM_READ_BUFFER_SIZE,256"`
+		ModemReadTimeout      time.Duration `env:"MODEM_READ_TIMEOUT,200ms"`
+		ModemCommandTimeout   time.Duration `env:"MODEM_COMMAND_TIMEOUT,5s"`
+		ModemCallTimeout      time.Duration `env:"MODEM_CALL_TIMEOUT,60s"` // ATD and ATA
+
+		// Modem setup.
+		ModemLineType        string `env:"MODEM_LINE_TYPE,fxo"` // fxo or gsm
+		ModemReset           bool   `env:"MODEM_RESET,true"`
+		ModemCallerID        bool   `env:"MODEM_CALLER_ID,true"`
+		ModemAutoAnswerRings int    `env:"MODEM_AUTO_ANSWER_RINGS,0"` // 0 disables it
+		ModemVoiceCodec      int    `env:"MODEM_VOICE_CODEC,1"`       // AT+VSM; -1 keeps the modem's
+		ModemVoiceSampleRate int    `env:"MODEM_VOICE_SAMPLE_RATE,8000"`
+		ModemPIN             string `env:"MODEM_PIN,"` // SIM PIN, gsm only
+		// Extra AT commands sent after the setup, separated by "|".
+		ModemInitCommands   string        `env:"MODEM_INIT_COMMANDS,"`
+		ModemReconnectDelay time.Duration `env:"MODEM_RECONNECT_DELAY,5s"`
+
+		// Call control.
+		CallExtension       string        `env:"CALL_EXTENSION,s"`            // Asterisk extension for line calls
+		CallCallerIDWait    time.Duration `env:"CALL_CALLERID_WAIT,4s"`       // wait for the caller ID before dialing
+		CallRingTimeout     time.Duration `env:"CALL_RING_TIMEOUT,7s"`        // without RING: the caller gave up
+		CallDuplex          string        `env:"CALL_DUPLEX,full"`            // full (AT+VTR) or half (AT+VRX/VTX)
+		CallHalfThreshold   float64       `env:"CALL_HALF_THRESHOLD,500"`     // RMS that switches to transmit
+		CallHalfHang        time.Duration `env:"CALL_HALF_HANG,600ms"`        // silence that switches back
+		CallSilenceHangup   bool          `env:"CALL_SILENCE_HANGUP,false"`   // hang up on <DLE>s
+		CallEarlyMedia      bool          `env:"CALL_EARLY_MEDIA,false"`      // answer the line on 183
+		CallTransferEnabled bool          `env:"CALL_TRANSFER_ENABLED,false"` // REFER as hook flash
+		CallDTMFLevel       float64       `env:"CALL_DTMF_LEVEL,6000"`        // amplitude of each tone
+
+		// Asterisk account. Server and username are required.
+		SIPServer             string        `env:"SIP_SERVER,"`
+		SIPTransport          string        `env:"SIP_TRANSPORT,udp"` // udp, tcp or tls
+		SIPUsername           string        `env:"SIP_USERNAME,"`
+		SIPPassword           string        `env:"SIP_PASSWORD,"`
+		SIPUserAgent          string        `env:"SIP_USER_AGENT,"` // empty: the username
+		SIPLocalIP            string        `env:"SIP_LOCAL_IP,"`   // empty: detected
+		SIPLocalPort          int           `env:"SIP_LOCAL_PORT,0"`
+		SIPRTPPortMin         int           `env:"SIP_RTP_PORT_MIN,0"`
+		SIPRTPPortMax         int           `env:"SIP_RTP_PORT_MAX,0"`
+		SIPRegister           bool          `env:"SIP_REGISTER,true"`
+		SIPRegisterExpiry     time.Duration `env:"SIP_REGISTER_EXPIRY,5m"`
+		SIPRegisterRetry      time.Duration `env:"SIP_REGISTER_RETRY,15s"`
+		SIPStartTimeout       time.Duration `env:"SIP_START_TIMEOUT,30s"`
+		SIPRequestTimeout     time.Duration `env:"SIP_REQUEST_TIMEOUT,10s"`
+		SIPRingTimeout        time.Duration `env:"SIP_RING_TIMEOUT,90s"`
+		SIPIncomingBufferSize int           `env:"SIP_INCOMING_BUFFER_SIZE,4"`
+		SIPCodecs             string        `env:"SIP_CODECS,pcma,pcmu"` // in order of preference
+		SIPJitterBuffer       time.Duration `env:"SIP_JITTER_BUFFER,100ms"`
+		SIPSendAhead          time.Duration `env:"SIP_SEND_AHEAD,60ms"`
+		SIPDTMFDuration       time.Duration `env:"SIP_DTMF_DURATION,120ms"`
+		SIPDTMFVolume         int           `env:"SIP_DTMF_VOLUME,10"` // -dBm0
+		SIPDTMFPayload        int           `env:"SIP_DTMF_PAYLOAD,101"`
+		SIPDTMFBufferSize     int           `env:"SIP_DTMF_BUFFER_SIZE,32"`
+
+		SIPTLSCA         string `env:"SIP_TLS_CA,"` // empty: system roots
+		SIPTLSCert       string `env:"SIP_TLS_CERT,"`
+		SIPTLSKey        string `env:"SIP_TLS_KEY,"`
+		SIPTLSServerName string `env:"SIP_TLS_SERVER_NAME,"`
+		SIPTLSInsecure   bool   `env:"SIP_TLS_INSECURE,false"`
+		SIPSRTP          bool   `env:"SIP_SRTP,false"`
+		SIPRTPSymmetric  bool   `env:"SIP_RTP_SYMMETRIC,false"` // accept audio from any source (NAT)
+
+		// Audio filters.
+		AudioFormat         string        `env:"AUDIO_FORMAT,pcmu8"` // modem format: pcmu8 or pcm16
+		AudioFrameDuration  time.Duration `env:"AUDIO_FRAME_DURATION,20ms"`
+		AudioHighPassCutoff float64       `env:"AUDIO_HIGHPASS_CUTOFF,200"` // Hz
+
+		EchoEnabled  bool          `env:"ECHO_ENABLED,true"`
+		EchoDelay    time.Duration `env:"ECHO_DELAY,0s"`
+		EchoTail     time.Duration `env:"ECHO_TAIL,64ms"`
+		EchoStep     float64       `env:"ECHO_STEP,0.3"`
+		EchoBacklog  time.Duration `env:"ECHO_BACKLOG,1s"`
+		EchoAuto     bool          `env:"ECHO_AUTO_DELAY,true"` // estimate the delay during the call
+		EchoMaxDelay time.Duration `env:"ECHO_MAX_DELAY,500ms"`
+		EchoSuppress bool          `env:"ECHO_SUPPRESS,true"` // residual echo and comfort noise
+
+		NoiseEnabled   bool          `env:"NOISE_ENABLED,true"`
+		NoiseGainFloor float64       `env:"NOISE_GAIN_FLOOR,0.15"`
+		NoiseBias      float64       `env:"NOISE_BIAS,3"`
+		NoiseWindow    time.Duration `env:"NOISE_WINDOW,1500ms"`
+		NoiseKeepTones bool          `env:"NOISE_KEEP_TONES,true"`
+
+		GainEnabled bool    `env:"GAIN_ENABLED,true"`
+		GainTarget  float64 `env:"GAIN_TARGET,4000"` // RMS
+		GainGate    float64 `env:"GAIN_GATE,200"`    // RMS
+		GainMin     float64 `env:"GAIN_MIN,0.25"`
+		GainMax     float64 `env:"GAIN_MAX,4"`
+		GainAttack  float64 `env:"GAIN_ATTACK,0.005"`
+		GainRelease float64 `env:"GAIN_RELEASE,0.0002"`
+		GainKnee    float64 `env:"GAIN_KNEE,24000"`
 	}
 )
 
 var (
-	config    *configData
+	config    *Data
 	configErr error
 )
 
-func GetConfig() *configData {
+// GetConfig returns the configuration loaded at package initialization. Check
+// GetConfigError before relying on its values.
+func GetConfig() *Data {
 	return config
 }
 
+// GetConfigError returns the loading or validation error, or nil.
 func GetConfigError() error {
 	return configErr
 }
 
+// init loads the configuration once, keeping the error for GetConfigError.
 func init() {
 	configErr = loadConfigEnv()
 }
 
+// loadConfigEnv fills the configuration from the environment and an optional
+// .env file, then validates it.
 func loadConfigEnv() error {
 	if config == nil {
-		config = &configData{}
+		config = &Data{}
 	}
 
 	_ = godotenv.Load()
 
-	err := getStructsValuesByTag(config, "env", getConfigEnv)
-	if err != nil {
+	if err := getStructsValuesByTag(config, "env", getConfigEnv); err != nil {
 		return err
 	}
 
-	return nil
+	return config.Validate()
 }
 
+// getConfigEnv resolves a tag split into name and default. It fails when the
+// result is empty, unless the declared default is empty too.
 func getConfigEnv(field reflect.Value, values []string) (string, error) {
 	if len(values) == 0 {
 		return "", fmt.Errorf("no environment variable specified")
@@ -73,13 +195,16 @@ func getConfigEnv(field reflect.Value, values []string) (string, error) {
 		envValue = values[1] // Use default value if provided
 	}
 
-	if envValue == "" {
+	optional := len(values) > 1 && values[1] == ""
+	if envValue == "" && !optional {
 		return "", fmt.Errorf("environment variable %s is not set and no default value provided", tagName)
 	}
 
 	return envValue, nil
 }
 
+// getStructsValuesByTag sets every field of the struct pointed to by data that
+// has the tagNameField tag, using f to resolve its raw value.
 func getStructsValuesByTag(data any, tagNameField string, f func(field reflect.Value, values []string) (string, error)) error {
 	value := reflect.ValueOf(data).Elem()
 	typeOfConfig := value.Type()
@@ -92,14 +217,15 @@ func getStructsValuesByTag(data any, tagNameField string, f func(field reflect.V
 			continue
 		}
 
-		values := strings.Split(tag, ",")
+		// Split only once: the default may contain commas.
+		values := strings.SplitN(tag, ",", 2)
 
 		val, err := f(fieldValue, values)
 		if err != nil {
 			return err
 		}
 
-		err = setFieldValue(fieldValue, val, tag)
+		err = setFieldValue(fieldValue, val, values[0])
 		if err != nil {
 			return err
 		}
@@ -107,6 +233,8 @@ func getStructsValuesByTag(data any, tagNameField string, f func(field reflect.V
 	return nil
 }
 
+// setFieldValue converts envValue to the type of the field and stores it. The
+// field is zeroed first, and envName only identifies it in errors.
 func setFieldValue(fieldValue reflect.Value, envValue string, envName string) error {
 	fieldType := fieldValue.Type()
 	fieldValue.Set(reflect.Zero(fieldType))
@@ -116,6 +244,15 @@ func setFieldValue(fieldValue reflect.Value, envValue string, envName string) er
 		fieldValue.SetString(envValue)
 	case reflect.Int:
 		parsed, err := strconv.Atoi(envValue)
+		if err != nil {
+			return fmt.Errorf("invalid value for %s: %q", envName, envValue)
+		}
+		fieldValue.SetInt(int64(parsed))
+	case reflect.Int64:
+		if fieldType != reflect.TypeFor[time.Duration]() {
+			return fmt.Errorf("unsupported config field type: %s", fieldType)
+		}
+		parsed, err := time.ParseDuration(envValue)
 		if err != nil {
 			return fmt.Errorf("invalid value for %s: %q", envName, envValue)
 		}

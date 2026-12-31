@@ -1,0 +1,358 @@
+/*
+File: audio.go
+Description: Audio path of a call: moves sound between the modem voice stream and the SIP call, including format conversion, half duplex switching and DTMF.
+Authors: liraRaphael and Claude (AI)
+*/
+
+package bridge
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"math"
+	"sync"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/liraRaphael/modem2sip-client/filter"
+	"github.com/liraRaphael/modem2sip-client/modem"
+	"github.com/liraRaphael/modem2sip-client/sip"
+)
+
+const (
+	// frameBytes is 20 ms of PCM16 at 8 kHz.
+	frameBytes = 320
+	tonePause  = 50 * time.Millisecond
+)
+
+// audio carries the sound of a call between the modem and SIP.
+type audio struct {
+	s      *session
+	call   sip.Call
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	ended  chan string // why the line side ended
+	keys   chan byte   // pressed on the line, to send to Asterisk
+}
+
+// end reports why the line side ended. It does not block; only the first pending reason is kept.
+func (a *audio) end(reason string) {
+	select {
+	case a.ended <- reason:
+	default:
+	}
+}
+
+// stop may be called more than once. In full duplex the SIP call must have
+// ended, or the context canceled, for the goroutines to finish.
+func (a *audio) stop() {
+	a.cancel()
+	a.wg.Wait()
+}
+
+// startAudio puts the modem in voice data mode and joins both sides.
+func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	a := &audio{s: s, call: call, ctx: ctx, cancel: cancel, ended: make(chan string, 1), keys: make(chan byte, 32)}
+
+	open := s.line.Duplex
+	if s.config.HalfDuplex {
+		open = s.line.Receive
+	}
+	stream, err := open(ctx)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+
+	filters := s.newFilter()
+	fromLine, toFilter := io.Pipe()
+	a.wg.Go(func() { a.sendKeys() })
+	a.wg.Go(func() {
+		// Line to Asterisk.
+		_, err := io.Copy(call, filters.Receive(&decoder{src: fromLine, format: s.config.Format}))
+		if err != nil && !errors.Is(err, sip.ErrCallEnded) {
+			s.log.Debug("audio to Asterisk stopped", zap.Error(err))
+		}
+		fromLine.Close()
+	})
+	a.wg.Go(func() {
+		a.toModem(stream, toFilter, filters.Send(call))
+	})
+	return a, nil
+}
+
+// pump moves the audio and events of one voice stream until it ends.
+func (a *audio) pump(stream modem.VoiceStream, out io.Writer) <-chan struct{} {
+	done := make(chan struct{})
+	a.wg.Go(func() {
+		defer close(done)
+		if _, err := io.Copy(out, stream); err != nil {
+			a.s.log.Debug("audio from the modem stopped", zap.Error(err))
+		}
+	})
+	a.wg.Go(func() {
+		for {
+			select {
+			case event := <-stream.Events():
+				a.voiceEvent(event)
+			case <-done:
+				return
+			case <-a.ctx.Done():
+				return
+			}
+		}
+	})
+	return done
+}
+
+// voiceEvent forwards DTMF from the line and ends the audio on events that mean the line hung up.
+func (a *audio) voiceEvent(event modem.VoiceEvent) {
+	switch event.Type {
+	case modem.VoiceDTMF:
+		select {
+		case a.keys <- event.Digit:
+		default:
+			a.s.log.Warn("DTMF from the line dropped")
+		}
+	case modem.VoiceBusy, modem.VoiceDialTone, modem.VoiceLoopBreak:
+		a.end(string(event.Type))
+	case modem.VoiceSilence:
+		if a.s.config.SilenceHangup {
+			a.end(string(event.Type))
+		}
+	}
+}
+
+// sendKeys runs apart, as sending a key takes as long as the tone.
+func (a *audio) sendKeys() {
+	for {
+		select {
+		case key := <-a.keys:
+			if err := a.call.SendDTMF(key); err != nil {
+				a.s.log.Warn("could not send DTMF to Asterisk", zap.Error(err))
+			}
+		case <-a.ctx.Done():
+			return
+		}
+	}
+}
+
+// toModem sends the audio of Asterisk to the line. It owns the voice stream,
+// switching its direction in half duplex.
+func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remote io.Reader) {
+	log := a.s.log
+	defer received.Close()
+	var (
+		config       = a.s.config
+		transmitting bool
+		lastVoice    time.Time
+		tones        = toneGenerator{duration: config.DTMFDuration, level: config.DTMFLevel}
+		frame        = make([]byte, frameBytes)
+	)
+	var pumped <-chan struct{}
+	if stream != nil {
+		pumped = a.pump(stream, received)
+	}
+	closeStream := func() {
+		if stream == nil {
+			return
+		}
+		if err := stream.Close(); err != nil {
+			log.Warn("could not close the voice stream", zap.Error(err))
+		}
+		<-pumped
+		stream = nil
+	}
+	defer closeStream()
+
+	// switchTo changes direction in half duplex.
+	switchTo := func(transmit bool) bool {
+		closeStream()
+		open := a.s.line.Receive
+		if transmit {
+			open = a.s.line.Transmit
+		}
+		next, err := open(a.ctx)
+		if err != nil {
+			log.Error("could not switch the voice direction", zap.Error(err))
+			a.end("voice stream failed")
+			return false
+		}
+		stream, transmitting = next, transmit
+		log.Debug("voice direction", zap.Bool("transmitting", transmit))
+		if transmit {
+			// Nothing is received, but events still are.
+			pumped = a.pump(stream, io.Discard)
+		} else {
+			pumped = a.pump(stream, received)
+		}
+		return true
+	}
+
+	// Close the stream as soon as the call is stopped, even while Read waits.
+	chunks := make(chan []byte)
+	a.wg.Go(func() {
+		defer close(chunks)
+		for {
+			n, err := io.ReadFull(remote, frame)
+			if n > 0 {
+				select {
+				case chunks <- append([]byte(nil), frame[:n]...):
+				case <-a.ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+
+	for {
+		var ended <-chan struct{}
+		if !config.HalfDuplex {
+			ended = pumped // the modem closed the stream by itself
+		}
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-ended:
+			a.end("voice stream ended")
+			return
+		case digit := <-a.call.DTMF():
+			log.Info("DTMF from Asterisk", zap.String("digit", string(digit)))
+			tones.queue(digit)
+		case chunk, open := <-chunks:
+			if !open {
+				return
+			}
+			samples := toSamples(chunk)
+			toneActive := tones.mix(samples)
+			if config.HalfDuplex {
+				if toneActive || level(samples) > config.HalfThreshold {
+					lastVoice = time.Now()
+					if !transmitting && !switchTo(true) {
+						return
+					}
+				} else if transmitting && time.Since(lastVoice) > config.HalfHang && !switchTo(false) {
+					return
+				}
+				if !transmitting {
+					continue
+				}
+			}
+			if _, err := stream.Write(encode(samples, config.Format)); err != nil {
+				log.Warn("could not send audio to the line", zap.Error(err))
+				a.end("modem write failed")
+				return
+			}
+		}
+	}
+}
+
+// decoder turns the modem audio into PCM16.
+type decoder struct {
+	src     io.Reader
+	format  filter.Format
+	pending []byte
+}
+
+// Read implements io.Reader, converting unsigned 8-bit audio to PCM16 when the modem does not send PCM16.
+func (d *decoder) Read(p []byte) (int, error) {
+	if d.format == filter.PCM16 {
+		return d.src.Read(p)
+	}
+	if len(d.pending) == 0 {
+		buf := make([]byte, frameBytes/2)
+		n, err := d.src.Read(buf)
+		for _, b := range buf[:n] {
+			d.pending = binary.LittleEndian.AppendUint16(d.pending, uint16((int(b)-128)<<8))
+		}
+		if n == 0 {
+			return 0, err
+		}
+	}
+	n := copy(p, d.pending)
+	d.pending = d.pending[n:]
+	return n, nil
+}
+
+// toSamples decodes little-endian PCM16 bytes, ignoring a trailing odd byte.
+func toSamples(b []byte) []int16 {
+	out := make([]int16, len(b)/2)
+	for i := range out {
+		out[i] = int16(binary.LittleEndian.Uint16(b[2*i:]))
+	}
+	return out
+}
+
+// encode writes samples in the format of the modem.
+func encode(samples []int16, format filter.Format) []byte {
+	var out []byte
+	for _, s := range samples {
+		if format == filter.PCMU8 {
+			out = append(out, byte(min((int(s)+128)>>8, 127)+128))
+		} else {
+			out = binary.LittleEndian.AppendUint16(out, uint16(s))
+		}
+	}
+	return out
+}
+
+// level returns the RMS amplitude of the samples.
+func level(samples []int16) float64 {
+	var sum float64
+	for _, s := range samples {
+		sum += float64(s) * float64(s)
+	}
+	return math.Sqrt(sum / float64(max(1, len(samples))))
+}
+
+// toneGenerator plays DTMF keys in the audio, since AT+VTS would interrupt the
+// voice stream.
+type toneGenerator struct {
+	duration time.Duration
+	level    float64 // amplitude of each of the two tones
+	keys     []byte
+	sample   int
+}
+
+var toneKeys = [4]string{"123A", "456B", "789C", "*0#D"}
+
+// queue adds a key to be played by the next calls to mix.
+func (t *toneGenerator) queue(digit byte) { t.keys = append(t.keys, digit) }
+
+// mix replaces the audio with the queued keys and reports whether it did.
+func (t *toneGenerator) mix(samples []int16) bool {
+	on := int(t.duration * filter.SampleRate / time.Second)
+	off := int(tonePause * filter.SampleRate / time.Second)
+	used := false
+	for i := range samples {
+		if len(t.keys) == 0 {
+			return used
+		}
+		used = true
+		var v float64
+		if t.sample < on {
+			for row, keys := range toneKeys {
+				for column := range keys {
+					if keys[column] == t.keys[0] {
+						x := 2 * math.Pi * float64(t.sample) / filter.SampleRate
+						v = t.level * (math.Sin([4]float64{697, 770, 852, 941}[row]*x) +
+							math.Sin([4]float64{1209, 1336, 1477, 1633}[column]*x))
+					}
+				}
+			}
+		}
+		samples[i] = int16(min(max(v, math.MinInt16), math.MaxInt16))
+		if t.sample++; t.sample >= on+off {
+			t.keys, t.sample = t.keys[1:], 0
+		}
+	}
+	return used
+}

@@ -1,11 +1,21 @@
+/*
+File: at.go
+Description: Defines the AT command set shared by every modem type and implements it:
+sending a command, checking its final result code and the basic call commands.
+Authors: liraRaphael and Claude (AI)
+*/
+
 // Package at sends AT commands to a modem: ATGeneric holds what both kinds of
 // line share, ATGsm and ATFixedLine add their own commands.
 package at
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.uber.org/zap"
 
 	"github.com/liraRaphael/modem2sip-client/modem"
 )
@@ -16,32 +26,60 @@ import (
 type ATGeneric interface {
 	// Send runs any command and returns the modem response.
 	Send(command string) (string, error)
+
+	// Ping checks that the modem is answering.
 	Ping() error
+
+	// Reset restores the modem stored profile (ATZ).
 	Reset() error
+
+	// SetEcho turns the command echo on or off.
 	SetEcho(enabled bool) error
+
+	// Identification returns the modem identification (ATI).
 	Identification() (string, error)
+
+	// Dial calls number, which may only hold dialable characters.
 	Dial(number string) error
+	// DialContext is Dial that canceling ctx aborts.
+	DialContext(ctx context.Context, number string) error
+
+	// Answer picks up an incoming call.
 	Answer() error
+
+	// Hangup ends the current call.
 	Hangup() error
+
+	// SetAutoAnswer makes the modem answer after the given number of rings.
 	SetAutoAnswer(rings int) error // 0 disables it
 }
 
+// generic implements ATGeneric on top of a modem connection.
 type generic struct {
 	modem modem.Modem
 }
 
+// NewATGeneric returns the common command set for m.
 func NewATGeneric(m modem.Modem) ATGeneric {
 	return &generic{modem: m}
 }
 
+// Send runs command and returns the response. It fails if the final result
+// code is not a success one.
 func (g *generic) Send(command string) (string, error) {
+	return g.sendContext(context.Background(), command)
+}
+
+// sendContext is Send that canceling ctx aborts.
+func (g *generic) sendContext(ctx context.Context, command string) (string, error) {
 	if command == "" {
 		return "", errors.New("AT command cannot be empty")
 	}
-	response, err := g.modem.SendAT([]byte(command))
+	response, err := g.modem.SendATContext(ctx, []byte(command))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", command, err)
 	}
+	zap.L().Named("at").Debug("command result", zap.String("command", command), zap.String("response", response))
 	// The final result code is the last line.
 	result := response[strings.LastIndex(response, "\n")+1:]
 	if result != "OK" && result != "VCON" && !strings.HasPrefix(result, "CONNECT") {
@@ -56,29 +94,48 @@ func (g *generic) run(command string) error {
 	return err
 }
 
-func (g *generic) Ping() error                     { return g.run("AT") }
-func (g *generic) Reset() error                    { return g.run("ATZ") }
-func (g *generic) Identification() (string, error) { return g.Send("ATI") }
-func (g *generic) Answer() error                   { return g.run("ATA") }
-func (g *generic) Hangup() error                   { return g.run("ATH") }
+// Ping sends a bare AT.
+func (g *generic) Ping() error { return g.run("AT") }
 
+// Reset sends ATZ.
+func (g *generic) Reset() error { return g.run("ATZ") }
+
+// Identification sends ATI.
+func (g *generic) Identification() (string, error) { return g.Send("ATI") }
+
+// Answer sends ATA.
+func (g *generic) Answer() error { return g.run("ATA") }
+
+// Hangup sends ATH.
+func (g *generic) Hangup() error { return g.run("ATH") }
+
+// SetEcho sends ATE1 or ATE0.
 func (g *generic) SetEcho(enabled bool) error {
 	return g.run(fmt.Sprintf("ATE%d", flag(enabled)))
 }
 
+// Dial sends ATD with number.
 func (g *generic) Dial(number string) error {
-	return g.dial(number, "")
+	return g.dial(context.Background(), number, "")
+}
+
+// DialContext is Dial that canceling ctx aborts.
+func (g *generic) DialContext(ctx context.Context, number string) error {
+	return g.dial(ctx, number, "")
 }
 
 // dial accepts only dialable characters, so a number cannot inject commands.
-func (g *generic) dial(number, suffix string) error {
+func (g *generic) dial(ctx context.Context, number, suffix string) error {
 	number = strings.TrimSpace(number)
 	if number == "" || strings.Trim(number, "0123456789*#+,") != "" {
 		return fmt.Errorf("invalid phone number %q", number)
 	}
-	return g.run("ATD" + number + suffix)
+	_, err := g.sendContext(ctx, "ATD"+number+suffix)
+	return err
 }
 
+// SetAutoAnswer sets register S0; 0 disables auto answer and negative values
+// are rejected.
 func (g *generic) SetAutoAnswer(rings int) error {
 	if rings < 0 {
 		return errors.New("rings cannot be negative")
@@ -86,6 +143,7 @@ func (g *generic) SetAutoAnswer(rings int) error {
 	return g.run(fmt.Sprintf("ATS0=%d", rings))
 }
 
+// flag converts a boolean to the 1 or 0 used by AT commands.
 func flag(enabled bool) int {
 	if enabled {
 		return 1

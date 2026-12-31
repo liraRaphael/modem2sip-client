@@ -1,3 +1,9 @@
+/*
+File: call.go
+Description: Entry point for filtering the audio of one phone call. It assembles the filter chains of both directions according to Config.
+Authors: liraRaphael and Claude (AI)
+*/
+
 package filter
 
 import (
@@ -25,59 +31,66 @@ type Call interface {
 type Config struct {
 	Format Format
 
-	// EchoDelay is the time between a sample being read from Send and its echo
-	// showing up in Receive, spent in serial and modem buffers. Underestimate
-	// it: the canceller covers EchoTail after this delay, but nothing before.
-	EchoDelay time.Duration
-	// EchoTail is the length of the echo path. Zero means 64 ms.
-	EchoTail time.Duration
+	// FrameDuration is the most audio filtered at once (default 20ms).
+	FrameDuration time.Duration
+	// HighPassCutoff is in Hz, below SampleRate/2 (default 200).
+	HighPassCutoff float64
+
+	Echo  EchoConfig
+	Noise NoiseConfig
+	Gain  GainConfig
 
 	DisableEchoCanceller  bool
 	DisableNoiseReduction bool
 	DisableGainControl    bool
 }
 
+// call is the Call implementation, with one filter chain per direction.
 type call struct {
 	format        Format
+	frame         time.Duration
 	receive, send Filter
 }
 
 // NewCall creates the filters of one call. They learn the line as the call
 // goes, so a Call must not be reused.
 func NewCall(c Config) Call {
-	if c.EchoTail <= 0 {
-		c.EchoTail = 64 * time.Millisecond
-	}
-
 	// Each direction has its own filters, since they keep state.
-	receive := Chain{NewHighPass()}
-	send := Chain{NewHighPass()}
+	receive := Chain{NewHighPass(c.HighPassCutoff)}
+	send := Chain{NewHighPass(c.HighPassCutoff)}
 
 	var echo *EchoCanceller
 	if !c.DisableEchoCanceller {
-		echo = NewEchoCanceller(samples(c.EchoDelay), samples(c.EchoTail))
+		echo = NewEchoCanceller(c.Echo)
 		receive = append(receive, echo)
 	}
 	if !c.DisableNoiseReduction {
-		receive = append(receive, NewNoiseSuppressor())
-		send = append(send, NewNoiseSuppressor())
+		receive = append(receive, NewNoiseSuppressor(c.Noise))
+		send = append(send, NewNoiseSuppressor(c.Noise))
 	}
 	if !c.DisableGainControl {
-		receive = append(receive, NewGainControl())
-		send = append(send, NewGainControl())
+		receive = append(receive, NewGainControl(c.Gain))
+		send = append(send, NewGainControl(c.Gain))
 	}
 	if echo != nil {
 		// Last, so the reference is exactly what goes to the line.
 		send = append(send, filterFunc(echo.Reference))
 	}
 
-	return &call{format: c.Format, receive: receive, send: send}
+	return &call{format: c.Format, frame: c.FrameDuration, receive: receive, send: send}
 }
 
-func (c *call) Receive(line io.Reader) io.Reader { return NewReader(line, c.format, c.receive) }
+// Receive implements Call, filtering audio from the line.
+func (c *call) Receive(line io.Reader) io.Reader {
+	return newReader(line, c.format, c.receive, c.frame)
+}
 
-func (c *call) Send(remote io.Reader) io.Reader { return NewReader(remote, c.format, c.send) }
+// Send implements Call, filtering audio that goes to the line.
+func (c *call) Send(remote io.Reader) io.Reader {
+	return newReader(remote, c.format, c.send, c.frame)
+}
 
+// samples converts d to a number of samples at SampleRate, never negative.
 func samples(d time.Duration) int {
 	return max(0, int(d*SampleRate/time.Second))
 }

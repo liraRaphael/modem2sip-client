@@ -1,23 +1,43 @@
+/*
+File: at_test.go
+Description: Unit tests of the AT command sets, run against a mock modem.
+Authors: liraRaphael and Claude (AI)
+*/
+
 package at
 
 import (
+	"context"
 	"testing"
 
 	"github.com/liraRaphael/modem2sip-client/modem"
 )
 
+// mockModem records the last command and answers it with a fixed response.
 type mockModem struct {
-	response string
-	command  string
+	modem.Modem // the methods not used here
+	response    string
+	command     string
 }
 
-func (m *mockModem) Close() error               { return nil }
+// Close does nothing.
+func (m *mockModem) Close() error { return nil }
+
+// Events returns a nil channel, as the mock reports no events.
 func (m *mockModem) Events() <-chan modem.Event { return nil }
+
+// SendATContext ignores the context and behaves as SendAT.
+func (m *mockModem) SendATContext(_ context.Context, cmd []byte) (string, error) {
+	return m.SendAT(cmd)
+}
+
+// SendAT records cmd and returns the configured response.
 func (m *mockModem) SendAT(cmd []byte) (string, error) {
 	m.command = string(cmd)
 	return m.response, nil
 }
 
+// TestCommands verifies the AT string sent by each command.
 func TestCommands(t *testing.T) {
 	m := &mockModem{response: "OK"}
 	fixed, gsm := NewATFixedLine(m), NewATGsm(m)
@@ -44,6 +64,7 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// TestResponses verifies which final result codes count as success.
 func TestResponses(t *testing.T) {
 	tests := map[string]bool{
 		"OK":           true,
@@ -62,6 +83,7 @@ func TestResponses(t *testing.T) {
 	}
 }
 
+// TestInvalidInput verifies that invalid arguments never reach the modem.
 func TestInvalidInput(t *testing.T) {
 	m := &mockModem{response: "OK"}
 	gsm := NewATGsm(m)
