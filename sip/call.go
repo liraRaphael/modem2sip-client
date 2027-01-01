@@ -138,6 +138,23 @@ func (c *call) Done() <-chan struct{} { return c.done }
 // Transfers returns the channel of numbers received by REFER.
 func (c *call) Transfers() <-chan string { return c.transfers }
 
+func (c *call) logFields(extra ...zap.Field) []zap.Field {
+	direction := "unknown"
+	if c.direction == Inbound {
+		direction = "inbound"
+	} else if c.direction == Outbound {
+		direction = "outbound"
+	}
+	fields := []zap.Field{
+		zap.String("entity", "sip_call"),
+		zap.String("call_direction", direction),
+		zap.String("number_masked", observability.Phone(c.number)),
+	}
+	fields = append(fields, observability.Call(c.callID, c.media.port())...)
+	fields = append(fields, extra...)
+	return fields
+}
+
 // inDialog sends a request inside the established dialog.
 func (c *call) inDialog(ctx context.Context, method sipmsg.RequestMethod, headers []sipmsg.Header, body []byte) error {
 	var contact *sipmsg.ContactHeader
@@ -145,12 +162,26 @@ func (c *call) inDialog(ctx context.Context, method sipmsg.RequestMethod, header
 	case *sipgo.DialogClientSession:
 		if d.InviteResponse != nil {
 			contact = d.InviteResponse.Contact()
+		} else {
+			c.media.log.Warn("SIP dialog has no INVITE response",
+				c.logFields(zap.String("method", method.String()))...)
 		}
 	case *sipgo.DialogServerSession:
-		contact = d.InviteRequest.Contact()
+		if d.InviteRequest != nil {
+			contact = d.InviteRequest.Contact()
+		} else {
+			c.media.log.Warn("SIP server dialog has no INVITE request",
+				c.logFields(zap.String("method", method.String()))...)
+		}
+	default:
+		c.media.log.Debug("SIP dialog type is unsupported",
+			c.logFields(zap.String("method", method.String()))...)
 	}
 	if contact == nil {
-		return errors.New("sip: the call has no dialog yet")
+		err := errors.New("sip: the call has no dialog yet")
+		c.media.log.Error("failed to build in-dialog SIP request",
+			c.logFields(zap.String("method", method.String()), zap.Error(err))...)
+		return err
 	}
 	req := sipmsg.NewRequest(method, contact.Address)
 	for _, h := range headers {
@@ -159,10 +190,18 @@ func (c *call) inDialog(ctx context.Context, method sipmsg.RequestMethod, header
 	req.SetBody(body)
 	res, err := c.dialog.Do(ctx, req)
 	if err != nil {
-		return fmt.Errorf("sip: %s: %w", method, err)
+		wrapped := fmt.Errorf("sip: %s: %w", method, err)
+		c.media.log.Error("in-dialog SIP request failed",
+			c.logFields(zap.String("method", method.String()), zap.Error(err))...)
+		return wrapped
 	}
 	if !res.IsSuccess() {
-		return fmt.Errorf("sip: %s: answered %d %s", method, res.StatusCode, res.Reason)
+		err := fmt.Errorf("sip: %s: answered %d %s", method, res.StatusCode, res.Reason)
+		c.media.log.Warn("in-dialog SIP request rejected",
+			c.logFields(zap.String("method", method.String()),
+				zap.Int("sip_status", res.StatusCode),
+				zap.String("sip_reason", res.Reason))...)
+		return err
 	}
 	return nil
 }
@@ -171,6 +210,13 @@ func (c *call) inDialog(ctx context.Context, method sipmsg.RequestMethod, header
 func (c *call) SendDTMF(digit byte) error {
 	err := c.media.SendDTMF(digit)
 	if !errors.Is(err, errNoDTMFEvents) {
+		if err != nil {
+			c.media.log.Warn("failed to send DTMF over RTP",
+				c.logFields(zap.Error(err))...)
+		} else {
+			c.media.log.Debug("DTMF sent over RTP",
+				c.logFields(zap.Bool("digit_present", digit != 0))...)
+		}
 		return err
 	}
 	c.media.log.Debug("sending DTMF over SIP INFO",
@@ -179,9 +225,14 @@ func (c *call) SendDTMF(digit byte) error {
 		zap.String("number_masked", observability.Phone(c.number)))
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
-	return c.inDialog(ctx, sipmsg.INFO,
+	err = c.inDialog(ctx, sipmsg.INFO,
 		[]sipmsg.Header{sipmsg.NewHeader("Content-Type", "application/dtmf-relay")},
 		fmt.Appendf(nil, "Signal=%c\r\nDuration=%d\r\n", digit, c.media.dtmfPackets*20))
+	if err != nil {
+		c.media.log.Error("failed to send DTMF over SIP INFO",
+			c.logFields(zap.Error(err))...)
+	}
+	return err
 }
 
 // end releases the call. It is safe to call more than once.
@@ -195,17 +246,24 @@ func (c *call) endWithReason(reason string) {
 		c.decide.Do(func() { close(c.decided) })
 		c.media.close()
 		if c.dialog != nil {
-			c.dialog.Close()
+			if err := c.dialog.Close(); err != nil {
+				c.media.log.Warn("failed to close SIP dialog",
+					c.logFields(zap.String("reason", reason), zap.Error(err))...)
+			} else {
+				c.media.log.Debug("SIP dialog closed",
+					c.logFields(zap.String("reason", reason))...)
+			}
+		} else {
+			c.media.log.Debug("SIP call ended without a dialog",
+				c.logFields(zap.String("reason", reason))...)
 		}
-		fields := []zap.Field{
-			zap.String("entity", "sip_call"),
-			zap.String("number_masked", observability.Phone(c.number)),
-			zap.String("reason", reason),
-		}
-		fields = append(fields, observability.Call(c.callID, c.media.port())...)
-		c.media.log.Info("call ended", fields...)
+		c.media.log.Info("call ended",
+			c.logFields(zap.String("reason", reason))...)
 		if c.onEnd != nil {
 			c.onEnd()
+		} else {
+			c.media.log.Debug("SIP call has no end callback",
+				c.logFields(zap.String("reason", reason))...)
 		}
 		close(c.done)
 	})
@@ -216,11 +274,24 @@ func (c *call) endWithReason(reason string) {
 func (c *call) pendingInvite() (inviteServer, error) {
 	switch {
 	case c.invite == nil:
-		return nil, errors.New("sip: only inbound calls can be answered or rejected")
+		err := errors.New("sip: only inbound calls can be answered or rejected")
+		c.media.log.Warn("pending SIP invite is unavailable",
+			c.logFields(zap.Error(err))...)
+		return nil, err
+	case c.dialog == nil:
+		err := ErrCallEnded
+		c.media.log.Warn("pending SIP invite has no dialog",
+			c.logFields(zap.Error(err))...)
+		return nil, err
 	case c.rejected || c.dialog.Context().Err() != nil:
+		c.media.log.Debug("pending SIP invite has already ended",
+			c.logFields(zap.Bool("rejected", c.rejected))...)
 		return nil, ErrCallEnded
 	case c.answered:
-		return nil, errors.New("sip: call already answered")
+		err := errors.New("sip: call already answered")
+		c.media.log.Warn("pending SIP invite was answered twice",
+			c.logFields(zap.Error(err))...)
+		return nil, err
 	}
 	return c.invite, nil
 }
@@ -231,9 +302,18 @@ func (c *call) Ringing() error {
 	defer c.mu.Unlock()
 	invite, err := c.pendingInvite()
 	if err != nil {
+		c.media.log.Warn("failed to validate call for ringing",
+			c.logFields(zap.Error(err))...)
 		return err
 	}
-	return invite.Respond(sipmsg.StatusRinging, "Ringing", nil)
+	if err := invite.Respond(sipmsg.StatusRinging, "Ringing", nil); err != nil {
+		c.media.log.Warn("failed to send SIP ringing response",
+			c.logFields(zap.Int("sip_status", sipmsg.StatusRinging), zap.Error(err))...)
+		return err
+	}
+	c.media.log.Debug("SIP ringing response sent",
+		c.logFields(zap.Int("sip_status", sipmsg.StatusRinging))...)
+	return nil
 }
 
 // answerSDP describes our audio with only the codec chosen from the offer.
@@ -248,6 +328,8 @@ func (c *call) Answer() error {
 	invite, err := c.pendingInvite()
 	if err != nil {
 		c.mu.Unlock()
+		c.media.log.Warn("failed to validate call for answer",
+			c.logFields(zap.Error(err))...)
 		return err
 	}
 	c.answered = true
@@ -255,25 +337,34 @@ func (c *call) Answer() error {
 
 	defer c.decide.Do(func() { close(c.decided) })
 	c.media.log.Info("answering call",
-		zap.String("entity", "sip_call"),
-		zap.String("number_masked", observability.Phone(c.number)))
+		c.logFields()...)
 	if err := invite.RespondSDP(c.answerSDP()); err != nil {
+		c.media.log.Error("failed to answer SIP call",
+			c.logFields(zap.Error(err))...)
 		c.end()
-		return fmt.Errorf("sip: answer: %w", err)
+		wrapped := fmt.Errorf("sip: answer: %w", err)
+		return wrapped
 	}
+	c.media.log.Debug("SIP answer sent",
+		c.logFields()...)
 	return nil
 }
 
 // Reject refuses a ringing call with a SIP status, such as 486 (busy).
 func (c *call) Reject(status int) error {
 	if status < 300 || status > 699 {
-		return fmt.Errorf("sip: invalid reject status %d", status)
+		err := fmt.Errorf("sip: invalid reject status %d", status)
+		c.media.log.Warn("invalid SIP reject status",
+			c.logFields(zap.Int("sip_status", status), zap.Error(err))...)
+		return err
 	}
 
 	c.mu.Lock()
 	invite, err := c.pendingInvite()
 	if err != nil {
 		c.mu.Unlock()
+		c.media.log.Warn("failed to validate call for reject",
+			c.logFields(zap.Int("sip_status", status), zap.Error(err))...)
 		return err
 	}
 	c.rejected = true
@@ -281,8 +372,12 @@ func (c *call) Reject(status int) error {
 
 	defer c.endWithReason("local SIP hangup")
 	if err := invite.Respond(status, reasonPhrase(status), nil); err != nil {
+		c.media.log.Error("failed to send SIP rejection",
+			c.logFields(zap.Int("sip_status", status), zap.Error(err))...)
 		return fmt.Errorf("sip: reject: %w", err)
 	}
+	c.media.log.Info("call rejected",
+		c.logFields(zap.Int("sip_status", status))...)
 	return nil
 }
 
@@ -291,14 +386,20 @@ func (c *call) Reject(status int) error {
 func (c *call) Hangup(ctx context.Context) error {
 	select {
 	case <-c.done:
+		c.media.log.Debug("call is already ended",
+			c.logFields(zap.String("operation", "hangup"))...)
 		return nil
 	default:
+		c.media.log.Debug("local hangup requested",
+			c.logFields(zap.String("operation", "hangup"))...)
 	}
 
 	c.mu.Lock()
 	ringing := c.invite != nil && !c.answered
 	c.mu.Unlock()
 	if ringing {
+		c.media.log.Info("rejecting ringing call during local hangup",
+			c.logFields(zap.Int("sip_status", sipmsg.StatusGlobalDecline))...)
 		return c.Reject(sipmsg.StatusGlobalDecline)
 	}
 
@@ -306,12 +407,21 @@ func (c *call) Hangup(ctx context.Context) error {
 	if c.dialog == nil { // still being dialed
 		if c.cancel != nil {
 			c.cancel()
+			c.media.log.Debug("dial canceled during local hangup",
+				c.logFields(zap.String("operation", "hangup"))...)
+		} else {
+			c.media.log.Debug("dial ended without a cancel callback",
+				c.logFields(zap.String("operation", "hangup"))...)
 		}
 		return nil
 	}
 	if err := c.dialog.Bye(ctx); err != nil {
+		c.media.log.Error("failed to send SIP BYE",
+			c.logFields(zap.Error(err))...)
 		return fmt.Errorf("sip: hang up: %w", err)
 	}
+	c.media.log.Debug("SIP BYE sent",
+		c.logFields(zap.String("operation", "hangup"))...)
 	return nil
 }
 
