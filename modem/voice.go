@@ -85,6 +85,7 @@ type voiceStream struct {
 	skipLF   bool
 	ended    bool
 	rxBytes  int
+	rxLevel  audioLevel // levels since the last statistics line
 	dropped  int
 	lastLog  time.Time
 
@@ -203,18 +204,56 @@ func (v *voiceStream) decodeCode(b byte) bool {
 	return false
 }
 
-// push queues received audio, dropping the oldest chunk when full.
+// audioLevel summarizes raw 8-bit audio samples: their minimum, maximum and mean.
+// Silence on a line coded as unsigned 8-bit PCM stays near 128; a line with no
+// signal shows a range of almost zero around it.
+type audioLevel struct {
+	min, max byte
+	sum, n   uint64
+}
+
+// add records the samples of p.
+func (l *audioLevel) add(p []byte) {
+	for _, b := range p {
+		if l.n == 0 || b < l.min {
+			l.min = b
+		}
+		if l.n == 0 || b > l.max {
+			l.max = b
+		}
+		l.sum += uint64(b)
+		l.n++
+	}
+}
+
+// mean returns the average sample, or 0 when no sample was recorded.
+func (l audioLevel) mean() float64 {
+	if l.n == 0 {
+		return 0
+	}
+	return float64(l.sum) / float64(l.n)
+}
+
+// push queues received audio, dropping the oldest chunk when full. It also
+// records the audio levels reported by the statistics line.
 func (v *voiceStream) push(audio []byte) {
 	if len(audio) == 0 {
 		return
 	}
 	v.rxBytes += len(audio)
+	v.rxLevel.add(audio)
 	for {
 		select {
 		case v.audio <- audio:
 			if time.Since(v.lastLog) >= statsEvery {
 				v.lastLog = time.Now()
-				v.c.log.Debug("voice receive statistics", zap.Int("rx_bytes", v.rxBytes), zap.Int("dropped_chunks", v.dropped))
+				v.c.log.Debug("voice receive statistics",
+					zap.Int("rx_bytes", v.rxBytes),
+					zap.Int("dropped_chunks", v.dropped),
+					zap.Uint8("rx_min", v.rxLevel.min),
+					zap.Uint8("rx_max", v.rxLevel.max),
+					zap.Float64("rx_mean", v.rxLevel.mean()))
+				v.rxLevel = audioLevel{}
 			}
 			return
 		default:

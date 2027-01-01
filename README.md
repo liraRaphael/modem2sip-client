@@ -252,7 +252,8 @@ Commands such as `ATZ`, `AT&F` or `AT+FCLASS=0` undo the modem setup. On `fxo`, 
 Logs use [zap](https://github.com/uber-go/zap) and are written to standard error, as text or JSON (`LOG_FORMAT`). At the `info` level, every modem event is logged (`RING` also has its own message), as are voice events (`<DLE>` codes), keys pressed, SIP calls and how long each dial on the phone line took (`line dial returned`). With `LOG_LEVEL=debug`, the following also appear:
 
 - each byte sent and received from the modem in command mode, each interpreted line and the time of each response;
-- `<DLE>` codes and statistics of the voice stream;
+- `<DLE>` codes and statistics of the voice stream, including the minimum, maximum and mean level of the audio from the line (`rx_min`, `rx_max`, `rx_mean`);
+- `audio level` lines every 5 seconds, with the RMS and peak of each direction before and after its filters (`line_raw`, `line_filtered`, `remote_raw`, `remote_filtered`);
 - complete SIP messages and RTP statistics;
 - echo delay estimates, HTTP requests and the loaded configuration.
 

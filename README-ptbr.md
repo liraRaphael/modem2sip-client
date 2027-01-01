@@ -252,7 +252,8 @@ Comandos como `ATZ`, `AT&F` ou `AT+FCLASS=0` desfazem a preparação do modem. E
 Os logs usam [zap](https://github.com/uber-go/zap) e saem no erro padrão, em texto ou JSON (`LOG_FORMAT`). No nível `info`, todo evento do modem é registrado (o `RING` também tem mensagem própria), assim como os eventos de voz (códigos `<DLE>`), as teclas pressionadas, as chamadas SIP e quanto tempo cada discagem na linha levou (`line dial returned`). Com `LOG_LEVEL=debug`, aparecem também:
 
 - cada byte enviado e recebido do modem em modo de comando, cada linha interpretada e o tempo de cada resposta;
-- códigos `<DLE>` e estatísticas do fluxo de voz;
+- códigos `<DLE>` e estatísticas do fluxo de voz, incluindo o nível mínimo, máximo e médio do áudio vindo da linha (`rx_min`, `rx_max`, `rx_mean`);
+- linhas `audio level` a cada 5 segundos, com o RMS e o pico de cada sentido antes e depois dos seus filtros (`line_raw`, `line_filtered`, `remote_raw`, `remote_filtered`);
 - mensagens SIP completas e estatísticas de RTP;
 - estimativas do atraso de eco, pedidos HTTP e a configuração carregada.
 

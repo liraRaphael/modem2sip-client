@@ -97,7 +97,9 @@ func (s *session) startRecording() *recorder {
 	return rec
 }
 
-// startAudio puts the modem in voice data mode and joins both sides.
+// startAudio puts the modem in voice data mode and joins both sides. Each
+// direction is measured before and after its filters (see levelMeter), so the
+// debug log shows where the audio level drops.
 func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	a := &audio{
@@ -126,7 +128,8 @@ func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error)
 	a.wg.Go(func() { a.sendKeys() })
 	a.wg.Go(func() {
 		// Line to Asterisk.
-		var source io.Reader = filters.Receive(&decoder{src: fromLine, format: s.config.Format})
+		decoded := newLevelMeter(&decoder{src: fromLine, format: s.config.Format}, "line_raw", s.log)
+		var source io.Reader = newLevelMeter(filters.Receive(decoded), "line_filtered", s.log)
 		if a.rec != nil {
 			source = io.TeeReader(source, writerFunc(a.rec.writeLine))
 		}
@@ -159,7 +162,8 @@ func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error)
 		fromLine.Close()
 	})
 	a.wg.Go(func() {
-		a.toModem(stream, toFilter, filters.Send(call))
+		remote := newLevelMeter(call, "remote_raw", s.log)
+		a.toModem(stream, toFilter, newLevelMeter(filters.Send(remote), "remote_filtered", s.log))
 	})
 	return a, nil
 }
