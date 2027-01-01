@@ -331,6 +331,10 @@ func modemOptions(cfg *config.Data, log *zap.Logger) modem.Options {
 }
 
 // setupModem prepares the modem for calls, according to its line type.
+// Every optional MODEM_* setting is sent only when it is enabled: a negative
+// value (-1) or an empty country code means the AT command is never sent, so
+// the modem keeps its own value. AT+FCLASS=8, ATE0 and ATZ (MODEM_RESET) are
+// always part of the setup.
 func setupModem(cfg *config.Data, m modem.Modem) error {
 	var (
 		commands at.ATGeneric
@@ -383,7 +387,10 @@ func setupModem(cfg *config.Data, m modem.Modem) error {
 		base = append([]func() error{commands.Reset}, base...)
 	}
 	steps = append(base, steps...)
-	add(func() error { return commands.SetAutoAnswer(cfg.ModemAutoAnswerRings) })
+	// A negative value leaves the modem's auto answer setting alone.
+	if cfg.ModemAutoAnswerRings >= 0 {
+		add(func() error { return commands.SetAutoAnswer(cfg.ModemAutoAnswerRings) })
+	}
 	for command := range strings.SplitSeq(cfg.ModemInitCommands, "|") {
 		if command = strings.TrimSpace(command); command != "" {
 			add(func() error {

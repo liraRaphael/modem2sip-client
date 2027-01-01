@@ -60,7 +60,7 @@ type (
 		ModemLineType        string `env:"MODEM_LINE_TYPE,fxo"` // fxo or gsm
 		ModemReset           bool   `env:"MODEM_RESET,true"`
 		ModemCallerID        bool   `env:"MODEM_CALLER_ID,true"`
-		ModemAutoAnswerRings int    `env:"MODEM_AUTO_ANSWER_RINGS,0"` // 0 disables it
+		ModemAutoAnswerRings int    `env:"MODEM_AUTO_ANSWER_RINGS,0"` // ATS0; 0 sends ATS0=0 (auto answer off), -1 does not send it
 		ModemVoiceCodec      int    `env:"MODEM_VOICE_CODEC,1"`       // AT+VSM; -1 keeps the modem's
 		ModemVoiceSampleRate int    `env:"MODEM_VOICE_SAMPLE_RATE,8000"`
 		ModemPIN             string `env:"MODEM_PIN,"` // SIM PIN, gsm only

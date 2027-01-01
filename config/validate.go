@@ -53,7 +53,7 @@ func (c *Data) Validate() error {
 	duration("MODEM_CALL_TIMEOUT", c.ModemCallTimeout, time.Second, 10*time.Minute)
 	duration("MODEM_RECONNECT_DELAY", c.ModemReconnectDelay, 100*time.Millisecond, 10*time.Minute)
 	oneOf("MODEM_LINE_TYPE", c.ModemLineType, "fxo", "gsm")
-	number("MODEM_AUTO_ANSWER_RINGS", float64(c.ModemAutoAnswerRings), 0, 255)
+	number("MODEM_AUTO_ANSWER_RINGS", float64(c.ModemAutoAnswerRings), -1, 255)
 	number("MODEM_VOICE_CODEC", float64(c.ModemVoiceCodec), -1, 255)
 	if c.ModemVoiceSampleRate != 8000 {
 		errs = append(errs, fmt.Errorf("MODEM_VOICE_SAMPLE_RATE must be 8000, got %d", c.ModemVoiceSampleRate))

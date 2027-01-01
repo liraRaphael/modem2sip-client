@@ -88,7 +88,7 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 | `MODEM_LINE_TYPE` | `string` | `fxo` | `fxo` (linha fixa analógica), `gsm` (módulo GSM com chip SIM) | Tipo de linha. `fxo` envia `AT+FCLASS=8` (modo voz). `gsm` só prepara o modem; as chamadas não têm áudio nem são conectadas. |
 | `MODEM_RESET` | `bool` | `true` | `true`, `false` | Envia `ATZ` antes da preparação. Atenção: o `ATZ` também religa o eco, por isso o eco é desligado depois do reset. |
 | `MODEM_CALLER_ID` | `bool` | `true` | `true`, `false` | Liga o identificador de chamadas: `AT+VCID=1` em `fxo`, `AT+CLIP=1` em `gsm`. |
-| `MODEM_AUTO_ANSWER_RINGS` | `int` | `0` | `0` a `255` (toques) | Número de toques antes de o modem atender sozinho (`ATS0`). `0` desativa o atendimento automático, que é o modo normal deste programa. |
+| `MODEM_AUTO_ANSWER_RINGS` | `int` | `0` | `-1` a `255` (toques) | Número de toques antes de o modem atender sozinho (`ATS0`). `0` envia `ATS0=0` (atendimento automático desligado, o modo normal deste programa). `-1` não envia o comando e mantém a configuração própria do modem. |
 | `MODEM_VOICE_CODEC` | `int` | `1` | `-1` a `255` | Codec do modo voz (`AT+VSM=codec,taxa`). No CX93010, `1` é PCM de 8 bits sem sinal. `-1` não envia o comando e mantém o codec atual do modem. |
 | `MODEM_VOICE_SAMPLE_RATE` | `int` | `8000` | somente `8000` | Taxa de amostragem do modo voz, em Hz. O programa só suporta 8000 Hz. |
 | `MODEM_PIN` | `string` | vazia | 4 dígitos, normalmente | PIN do chip SIM. Usado só com `MODEM_LINE_TYPE=gsm`, e apenas se o SIM pedir (PIN errado pode bloquear o chip). Oculto nos logs. |
