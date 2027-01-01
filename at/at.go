@@ -81,7 +81,11 @@ func (g *generic) sendContext(ctx context.Context, command string) (string, erro
 	}
 	response, err := g.modem.SendATContext(ctx, []byte(command))
 	if err != nil {
-		g.trackClass(command, false)
+		// A command refused before it reached the modem changes nothing. Any other
+		// failure may have left the modem in another class.
+		if !errors.Is(err, modem.ErrVoiceActive) && !errors.Is(err, modem.ErrClosed) {
+			g.trackClass(command, false)
+		}
 		return "", fmt.Errorf("%s: %w", command, err)
 	}
 	zap.L().Named("at").Debug("command result", zap.String("command", command), zap.String("response", response))

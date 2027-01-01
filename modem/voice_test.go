@@ -225,3 +225,44 @@ func TestRawCancelTimeoutAndPrompt(t *testing.T) {
 		t.Errorf("CME error = %q, %v", r, err)
 	}
 }
+
+// TestCommandsWaitOutsideVoice verifies that a command during a stream never reaches
+// the port, and that the stream is left with DLE ! before the next command is sent.
+func TestCommandsWaitOutsideVoice(t *testing.T) {
+	c, port := newScript(func(w string) string {
+		switch w {
+		case "AT+VRX\r":
+			return "\r\nCONNECT\r\n"
+		case "\x10!":
+			return "\x10\x03\r\nOK\r\n"
+		case "ATH\r":
+			return "\r\nOK\r\n"
+		}
+		return ""
+	}, Options{})
+	defer c.Close()
+
+	v, err := c.StartVoice(context.Background(), []byte("AT+VRX"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := port.sent()
+	for _, command := range []string{"ATH", "AT+VTR", "ATZ", "AT+FCLASS=0"} {
+		if _, err := c.SendAT([]byte(command)); err != ErrVoiceActive {
+			t.Errorf("%s during voice: %v, want ErrVoiceActive", command, err)
+		}
+	}
+	if port.sent() != before {
+		t.Errorf("commands reached the modem during voice: %q", strings.TrimPrefix(port.sent(), before))
+	}
+
+	if err := v.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := c.SendAT([]byte("ATH")); err != nil || r != "OK" {
+		t.Fatalf("ATH after voice: %q, %v", r, err)
+	}
+	if !strings.HasSuffix(port.sent(), "\x10!ATH\r") {
+		t.Errorf("sent %q, want the stream left with DLE ! before ATH", port.sent())
+	}
+}
