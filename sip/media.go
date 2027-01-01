@@ -169,11 +169,12 @@ func (m *media) setRemote(s session) {
 	if s.key != nil && (m.decrypt == nil || !bytes.Equal(s.key, m.remote.key)) {
 		decrypt, err := srtpContext(s.key)
 		if err != nil {
-			m.log.Warn("SRTP key refused", zap.Error(err))
+			m.log.Warn("SRTP context setup failed", zap.Error(err),
+				zap.String("entity", "rtp_media"))
 		}
 		m.decrypt = decrypt
 	}
-	m.log.Debug("RTP remote set", zap.Stringer("address", s.address), zap.Uint8("codec", s.codec),
+	m.log.Debug("RTP remote configured", zap.Stringer("address", s.address), zap.Uint8("codec", s.codec),
 		zap.Uint8("dtmf_payload", s.dtmf), zap.Bool("srtp", s.key != nil))
 	m.remote = s
 	m.peers = append([]net.IP{s.address.IP}, m.trusted...)
@@ -281,7 +282,10 @@ func (m *media) receive() {
 func (m *media) latch(from *net.UDPAddr) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.log.Info("RTP address learned from received audio", zap.Stringer("from", from))
+	m.log.Info("RTP symmetric address learned",
+		zap.String("entity", "rtp_media"),
+		zap.String("remote_ip", from.IP.String()),
+		zap.Int("remote_port", from.Port))
 	address := *from
 	m.remote.address = &address
 	m.peers = append([]net.IP{address.IP}, m.peers...)
@@ -289,7 +293,9 @@ func (m *media) latch(from *net.UDPAddr) {
 
 // deliverDTMF queues a received key, dropping it when the buffer is full.
 func (m *media) deliverDTMF(digit byte) {
-	m.log.Info("DTMF received", zap.String("digit", string(digit)))
+	m.log.Debug("DTMF received",
+		zap.String("entity", "rtp_media"),
+		zap.Bool("digit_present", digit != 0))
 	select {
 	case m.dtmf <- digit:
 	default:

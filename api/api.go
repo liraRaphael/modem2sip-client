@@ -22,6 +22,7 @@ import (
 
 	"github.com/liraRaphael/modem2sip-client/bridge"
 	"github.com/liraRaphael/modem2sip-client/modem"
+	"github.com/liraRaphael/modem2sip-client/observability"
 )
 
 const maxCommand = 1024
@@ -35,8 +36,12 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /at", func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		log := log.With(zap.String("remote", r.RemoteAddr))
-		log.Debug("HTTP request", zap.String("method", r.Method), zap.Stringer("url", r.URL),
+		requestID := observability.RequestID(r)
+		w.Header().Set("X-Request-ID", requestID)
+		log := log.With(zap.String("request_id", requestID), zap.String("remote", r.RemoteAddr))
+		log.Debug("HTTP request received",
+			zap.String("method", r.Method),
+			zap.String("path", r.URL.Path),
 			zap.String("content_type", r.Header.Get("Content-Type")), zap.String("user_agent", r.UserAgent()))
 
 		reply := func(status int, body string) {
@@ -44,8 +49,22 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.WriteHeader(status)
 			_, err := io.WriteString(w, body)
-			log.Info("HTTP response", zap.Int("status", status), zap.Int("bytes", len(body)),
-				zap.Duration("duration", time.Since(start)), zap.Error(err))
+			fields := []zap.Field{
+				zap.Int("status", status),
+				zap.Int("bytes", len(body)),
+				zap.Duration("duration", time.Since(start)),
+				zap.Error(err),
+			}
+			switch {
+			case err != nil:
+				log.Error("failed to write HTTP response", fields...)
+			case status >= 500:
+				log.Error("HTTP response failed", fields...)
+			case status >= 400:
+				log.Warn("HTTP request rejected", fields...)
+			default:
+				log.Info("HTTP response sent", fields...)
+			}
 		}
 
 		// Browsers send Origin: without this, any web page could dial through
@@ -77,14 +96,19 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 			}
 		}
 		logged := command
-		if strings.Contains(upper, "+CPIN=") {
+		if strings.Contains(upper, "+CPIN=") ||
+			strings.Contains(upper, "+CMGS=") ||
+			strings.HasPrefix(upper, "ATD") ||
+			upper == "ATA" {
 			logged = "[redacted]"
 		}
-		log.Info("HTTP AT command", zap.String("command", logged))
+		log.Info("AT command accepted", zap.String("command", logged))
 
 		response, err := send(r.Context(), command)
 		if logged == command {
-			log.Debug("raw modem response", zap.String("raw", response), zap.Error(err))
+			log.Debug("modem command response",
+				zap.Int("response_bytes", len(response)),
+				zap.Error(err))
 		}
 		switch {
 		case err == nil:

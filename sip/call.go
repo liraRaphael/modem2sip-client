@@ -18,6 +18,8 @@ import (
 	"github.com/emiago/sipgo"
 	sipmsg "github.com/emiago/sipgo/sip"
 	"go.uber.org/zap"
+
+	"github.com/liraRaphael/modem2sip-client/observability"
 )
 
 // Direction tells who started the call.
@@ -81,6 +83,7 @@ type call struct {
 	number    string
 	callerID  string
 	localIP   string
+	callID    string
 
 	dialog dialog
 	invite inviteServer       // nil on outbound calls
@@ -124,6 +127,11 @@ func (c *call) Number() string { return c.number }
 // CallerID returns the number of the caller, or empty when unknown.
 func (c *call) CallerID() string { return c.callerID }
 
+// setCallID associates the SIP dialog ID with the call for log correlation.
+func (c *call) setCallID(callID string) {
+	c.callID = callID
+}
+
 // Done returns a channel closed when the call ends.
 func (c *call) Done() <-chan struct{} { return c.done }
 
@@ -165,7 +173,10 @@ func (c *call) SendDTMF(digit byte) error {
 	if !errors.Is(err, errNoDTMFEvents) {
 		return err
 	}
-	c.media.log.Info("sending DTMF by SIP INFO", zap.String("digit", string(digit)))
+	c.media.log.Debug("sending DTMF over SIP INFO",
+		zap.String("digit", observability.Phone(string(digit))),
+		zap.String("entity", "sip_call"),
+		zap.String("number_masked", observability.Phone(c.number)))
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
 	return c.inDialog(ctx, sipmsg.INFO,
@@ -175,13 +186,24 @@ func (c *call) SendDTMF(digit byte) error {
 
 // end releases the call. It is safe to call more than once.
 func (c *call) end() {
+	c.endWithReason("unspecified")
+}
+
+// endWithReason releases the call and records why it ended.
+func (c *call) endWithReason(reason string) {
 	c.finish.Do(func() {
 		c.decide.Do(func() { close(c.decided) })
 		c.media.close()
 		if c.dialog != nil {
 			c.dialog.Close()
 		}
-		c.media.log.Info("SIP call ended", zap.String("number", c.number))
+		fields := []zap.Field{
+			zap.String("entity", "sip_call"),
+			zap.String("number_masked", observability.Phone(c.number)),
+			zap.String("reason", reason),
+		}
+		fields = append(fields, observability.Call(c.callID, c.media.port())...)
+		c.media.log.Info("call ended", fields...)
 		if c.onEnd != nil {
 			c.onEnd()
 		}
@@ -232,7 +254,9 @@ func (c *call) Answer() error {
 	c.mu.Unlock()
 
 	defer c.decide.Do(func() { close(c.decided) })
-	c.media.log.Info("answering the SIP call", zap.String("number", c.number))
+	c.media.log.Info("answering call",
+		zap.String("entity", "sip_call"),
+		zap.String("number_masked", observability.Phone(c.number)))
 	if err := invite.RespondSDP(c.answerSDP()); err != nil {
 		c.end()
 		return fmt.Errorf("sip: answer: %w", err)
@@ -255,7 +279,7 @@ func (c *call) Reject(status int) error {
 	c.rejected = true
 	c.mu.Unlock()
 
-	defer c.end()
+	defer c.endWithReason("local SIP hangup")
 	if err := invite.Respond(status, reasonPhrase(status), nil); err != nil {
 		return fmt.Errorf("sip: reject: %w", err)
 	}
@@ -278,7 +302,7 @@ func (c *call) Hangup(ctx context.Context) error {
 		return c.Reject(sipmsg.StatusGlobalDecline)
 	}
 
-	defer c.end()
+	defer c.endWithReason("local SIP hangup")
 	if c.dialog == nil { // still being dialed
 		if c.cancel != nil {
 			c.cancel()

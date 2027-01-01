@@ -15,6 +15,7 @@ import (
 
 	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/modem"
+	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -129,8 +130,11 @@ func (s *session) fromLine(ctx context.Context) {
 		s.log.Info("caller gave up before the call was placed")
 		return
 	}
-	s.log.Info("call from the line", zap.String("number", id.number), zap.String("name", id.name),
-		zap.String("date", id.date), zap.String("time", id.time), zap.String("extension", s.config.Extension))
+	s.log.Info("call received from line",
+		zap.String("entity", "line_call"),
+		zap.String("caller_id_masked", observability.Phone(id.number)),
+		zap.Bool("caller_name_present", observability.Name(id.name)),
+		zap.String("extension_masked", observability.Phone(s.config.Extension)))
 	s.origin = id.number
 
 	if !s.waitRings(ctx, rings) {
@@ -220,7 +224,10 @@ func (s *session) fromLine(ctx context.Context) {
 // toLine dials on the line the number Asterisk called.
 func (s *session) toLine(ctx context.Context, call sip.Call) {
 	number := call.Number()
-	s.log.Info("call to the line", zap.String("number", number), zap.String("caller_id", call.CallerID()))
+	s.log.Info("call initiated to line",
+		zap.String("entity", "sip_call"),
+		zap.String("destination_masked", observability.Phone(number)),
+		zap.String("caller_id_masked", observability.Phone(call.CallerID())))
 	s.origin, s.destination = call.CallerID(), number
 	s.placeOnLine(ctx, call, number, false)
 }
@@ -255,7 +262,10 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 	default:
 	}
 	if err != nil {
-		s.log.Warn("dialing on the line failed", zap.String("number", number), zap.Error(err))
+		s.log.Error("dialing on line failed",
+			zap.String("destination_masked", observability.Phone(number)),
+			zap.Error(err),
+			zap.String("entity", "line_call"))
 		s.release()
 		if answered {
 			s.busyToCall(ctx, call)
@@ -300,13 +310,17 @@ func (s *session) answer(ctx context.Context, call sip.Call) (*audio, error) {
 // the maximum duration passes, then releases both.
 func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 	started := time.Now()
+	reason := "unknown"
 	s.log.Info("call connected")
 	defer func() {
 		// Ending the SIP call first unblocks the audio sent to the line.
 		s.hangup(call)
 		media.stop()
 		s.release()
-		s.log.Info("call finished", zap.Duration("duration", time.Since(started)))
+		s.log.Info("call finished",
+			zap.String("reason", reason),
+			zap.Duration("duration", time.Since(started)),
+			zap.String("number_masked", observability.Phone(call.Number())))
 	}()
 
 	var limit <-chan time.Time
@@ -318,24 +332,40 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 	for {
 		select {
 		case <-ctx.Done():
+			reason = "application context canceled"
 			return
 		case <-call.Done():
-			s.log.Info("Asterisk hung up")
+			reason = "Asterisk hung up"
+			s.log.Info("remote call hangup received",
+				zap.String("entity", "sip_call"),
+				zap.String("number_masked", observability.Phone(call.Number())))
 			return
-		case reason := <-media.ended:
-			s.log.Info("line hung up", zap.String("reason", reason))
+		case lineReason := <-media.ended:
+			reason = lineReason
+			s.log.Info("line hangup detected",
+				zap.String("entity", "line_call"),
+				zap.String("reason", lineReason),
+				zap.String("number_masked", observability.Phone(call.Number())))
 			return
 		case event := <-s.events:
 			if event.Line == "NO CARRIER" {
-				s.log.Info("line hung up", zap.String("reason", event.Line))
+				reason = event.Line
+				s.log.Info("line hangup detected",
+					zap.String("entity", "line_call"),
+					zap.String("reason", event.Line),
+					zap.String("number_masked", observability.Phone(call.Number())))
 				return
 			}
 		case number := <-call.Transfers():
+			reason = "SIP transfer"
 			media.stop()
 			s.transfer(ctx, number)
 			return
 		case <-limit:
-			s.log.Info("call reached the maximum duration", zap.Duration("maximum", s.config.MaxDuration))
+			reason = "maximum duration"
+			s.log.Info("call reached the maximum duration",
+				zap.Duration("maximum", s.config.MaxDuration),
+				zap.String("number_masked", observability.Phone(call.Number())))
 			return
 		}
 	}
@@ -344,7 +374,9 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 // transfer hands the line over to another extension of its PBX: hook flash,
 // number, hang up.
 func (s *session) transfer(ctx context.Context, number string) {
-	s.log.Info("transferring the line", zap.String("number", number))
+	s.log.Info("line transfer initiated",
+		zap.String("entity", "line_call"),
+		zap.String("destination_masked", observability.Phone(number)))
 	for _, tones := range []string{"!", number} {
 		if err := s.line.SendTones(tones); err != nil {
 			s.log.Warn("transfer failed", zap.Error(err))

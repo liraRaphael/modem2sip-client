@@ -20,6 +20,7 @@ import (
 
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
+	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -36,7 +37,8 @@ type audio struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	wg       sync.WaitGroup
-	ended    chan string   // why the line side ended
+	ended    chan string // why the line side ended
+	endOnce  sync.Once
 	keys     chan byte     // pressed on the line, to send to Asterisk
 	underrun chan struct{} // the modem ran out of audio to send
 	rec      *recorder     // nil when the call is not recorded
@@ -51,10 +53,15 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // end reports why the line side ended. It does not block; only the first pending reason is kept.
 func (a *audio) end(reason string) {
-	select {
-	case a.ended <- reason:
-	default:
-	}
+	a.endOnce.Do(func() {
+		a.s.log.Info("line audio ended",
+			zap.String("reason", reason),
+			zap.String("number_masked", observability.Phone(a.call.Number())))
+		select {
+		case a.ended <- reason:
+		default:
+		}
+	})
 }
 
 // stop may be called more than once. In full duplex the SIP call must have
@@ -68,7 +75,8 @@ func (a *audio) stop() {
 			return
 		}
 		if err := a.rec.Close(); err != nil {
-			a.s.log.Warn("recording was not saved correctly", zap.Error(err))
+			a.s.log.Error("failed to close call recording", zap.Error(err),
+				zap.String("entity", "call_recording"))
 		}
 	})
 }
@@ -80,10 +88,12 @@ func (s *session) startRecording() *recorder {
 	path := filepath.Join(s.config.RecordPath, recordingName(start, s.origin, s.destination))
 	rec, err := newRecorder(path, s.config.RecordStereo)
 	if err != nil {
-		s.log.Warn("could not record the call", zap.Error(err))
+		s.log.Error("failed to start call recording", zap.Error(err),
+			zap.String("entity", "call_recording"))
 		return nil
 	}
-	s.log.Info("recording the call", zap.String("file", path))
+	s.log.Info("call recording started", zap.String("entity", "call_recording"),
+		zap.Bool("stereo", s.config.RecordStereo))
 	return rec
 }
 
@@ -138,7 +148,14 @@ func (a *audio) pump(stream modem.VoiceStream, out io.Writer) <-chan struct{} {
 	a.wg.Go(func() {
 		defer close(done)
 		if _, err := io.Copy(out, stream); err != nil {
-			a.s.log.Debug("audio from the modem stopped", zap.Error(err))
+			a.s.log.Warn("audio from modem stopped",
+				zap.String("reason", "read error"),
+				zap.Error(err),
+				zap.String("number_masked", observability.Phone(a.call.Number())))
+		} else {
+			a.s.log.Debug("audio from the modem stopped",
+				zap.String("reason", "EOF"),
+				zap.String("number_masked", observability.Phone(a.call.Number())))
 		}
 	})
 	a.wg.Go(func() {
@@ -215,7 +232,8 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 			return
 		}
 		if err := stream.Close(); err != nil {
-			log.Warn("could not close the voice stream", zap.Error(err))
+			log.Error("failed to close voice stream", zap.Error(err),
+				zap.String("entity", "voice_stream"))
 		}
 		<-pumped
 		stream = nil
@@ -231,7 +249,9 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 		}
 		next, err := open(a.ctx)
 		if err != nil {
-			log.Warn("could not switch the voice direction", zap.Error(err))
+			log.Error("failed to switch voice direction", zap.Error(err),
+				zap.String("entity", "voice_stream"),
+				zap.Bool("transmitting", transmit))
 			a.end("voice stream failed")
 			return false
 		}
@@ -284,7 +304,8 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 			}
 			for range config.UnderrunRepeats {
 				if _, err := stream.Write(last); err != nil {
-					log.Warn("could not resend audio to the line", zap.Error(err))
+					log.Error("failed to resend audio to line", zap.Error(err),
+						zap.String("entity", "voice_stream"))
 					a.end("modem write failed")
 					return
 				}
@@ -316,7 +337,8 @@ func (a *audio) toModem(stream modem.VoiceStream, received *io.PipeWriter, remot
 			}
 			last = encode(samples, config.Format)
 			if _, err := stream.Write(last); err != nil {
-				log.Warn("could not send audio to the line", zap.Error(err))
+				log.Error("failed to send audio to line", zap.Error(err),
+					zap.String("entity", "voice_stream"))
 				a.end("modem write failed")
 				return
 			}

@@ -20,6 +20,7 @@ import (
 	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
+	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -234,7 +235,10 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			if !open {
 				return errLost
 			}
-			b.log.Info("modem event", zap.String("type", string(event.Type)), zap.String("line", event.Line))
+			b.log.Debug("modem event received",
+				zap.String("entity", "modem"),
+				zap.String("event_type", string(event.Type)),
+				zap.Bool("line_state_reported", event.Line != ""))
 			if event.Type == modem.EventRinging {
 				b.log.Info("RING: the line is ringing", zap.Bool("call_in_progress", done != nil), zap.Bool("sip_enabled", b.sip != nil))
 			}
@@ -245,7 +249,9 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 				select {
 				case events <- event:
 				default:
-					b.log.Warn("line event dropped", zap.String("line", event.Line))
+					b.log.Warn("line event dropped",
+						zap.String("entity", "modem"),
+						zap.String("event_type", string(event.Type)))
 				}
 			case event.Type == modem.EventRinging && b.config.GSM:
 				b.log.Warn("GSM calls are not bridged: their audio is not supported")
@@ -263,7 +269,9 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			case b.config.GSM:
 				b.reject(call, statusNoService)
 			case done != nil:
-				b.log.Info("line busy", zap.String("number", call.Number()))
+				b.log.Warn("line busy; call rejected",
+					zap.String("entity", "sip_call"),
+					zap.String("number_masked", observability.Phone(call.Number())))
 				b.reject(call, statusBusy)
 			case b.config.IVRExtension != "" && call.Number() == b.config.IVRExtension:
 				start(func(ctx context.Context, s *session) { s.ivr(ctx, call) })
@@ -279,7 +287,10 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 
 // reject refuses a SIP call with the given status, logging any failure.
 func (b *Bridge) reject(call sip.Call, status int) {
-	b.log.Info("call refused", zap.String("number", call.Number()), zap.Int("status", status))
+	b.log.Info("call rejected",
+		zap.String("entity", "sip_call"),
+		zap.String("number_masked", observability.Phone(call.Number())),
+		zap.Int("sip_status", status))
 	if err := call.Reject(status); err != nil {
 		b.log.Warn("SIP reject failed", zap.Error(err))
 	}

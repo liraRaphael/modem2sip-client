@@ -103,11 +103,17 @@ func (r *registration) keep(ctx context.Context, expiry, granted time.Duration, 
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warn("SIP registration failed", zap.Error(err), zap.Duration("retry_in", r.retry))
+			log.Warn("SIP registration failed; retry scheduled",
+				zap.Error(err),
+				zap.Duration("retry_in", r.retry),
+				zap.String("entity", "sip_registration"))
 			wait = r.retry
 			continue
 		}
 		wait = granted * 4 / 5
-		log.Info("SIP registration renewed", zap.Duration("granted", granted), zap.Duration("renew_in", wait))
+		log.Info("SIP registration renewed",
+			zap.Duration("granted", granted),
+			zap.Duration("renew_in", wait),
+			zap.String("entity", "sip_registration"))
 	}
 }

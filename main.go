@@ -95,7 +95,13 @@ func run(ctx context.Context) error {
 	}
 	defer func() { _ = log.Sync() }()
 	defer zap.ReplaceGlobals(log)()
-	log.Debug("configuration loaded", zap.Any("config", redacted(*cfg)))
+	log.Debug("configuration loaded",
+		zap.String("entity", "application"),
+		zap.String("log_level", cfg.LogLevel),
+		zap.String("log_format", cfg.LogFormat),
+		zap.Bool("sip_enabled", cfg.SIPEnabled),
+		zap.Bool("http_enabled", cfg.HTTPEnabled),
+		zap.String("modem_line_type", cfg.ModemLineType))
 	if log.Core().Enabled(zap.DebugLevel) {
 		sip.Trace(log.Named("sip.trace"))
 	}
@@ -136,13 +142,17 @@ func run(ctx context.Context) error {
 		}
 		defer func() {
 			if err := client.Close(); err != nil {
-				log.Warn("SIP close failed", zap.Error(err))
+				log.Warn("failed to close SIP client",
+					zap.Error(err),
+					zap.String("entity", "sip"))
 			}
 		}()
 	} else {
-		log.Info("SIP disabled: calls are not bridged to Asterisk")
+		log.Info("SIP bridge disabled",
+			zap.String("entity", "application"))
 		if !cfg.HTTPEnabled {
-			log.Warn("SIP and HTTP disabled: the modem is only set up and its events logged")
+			log.Warn("SIP and HTTP interfaces disabled",
+				zap.String("entity", "application"))
 		}
 	}
 
@@ -158,7 +168,10 @@ func run(ctx context.Context) error {
 		defer stop()
 	}
 
-	log.Info("modem2sip ready", zap.String("port", cfg.ModemPortName), zap.Bool("sip", cfg.SIPEnabled),
+	log.Info("application started",
+		zap.String("entity", "application"),
+		zap.String("modem_port", cfg.ModemPortName),
+		zap.Bool("sip_enabled", cfg.SIPEnabled),
 		zap.String("server", cfg.SIPServer), zap.Bool("http", cfg.HTTPEnabled))
 	for {
 		if port != nil {
@@ -170,18 +183,24 @@ func run(ctx context.Context) error {
 			if err == nil {
 				return nil
 			}
-			log.Warn("modem lost, reconnecting", zap.Error(err), zap.Duration("delay", cfg.ModemReconnectDelay))
+			log.Warn("modem disconnected; reconnecting",
+				zap.Error(err),
+				zap.Duration("retry_in", cfg.ModemReconnectDelay),
+				zap.String("entity", "modem"))
 		}
 		b.Offline(ctx, cfg.ModemReconnectDelay)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if port, err = open(); err != nil {
-			log.Warn("modem reconnection failed", zap.Error(err))
+			log.Warn("modem reconnection failed",
+				zap.Error(err),
+				zap.String("entity", "modem"))
 			port = nil
 			continue
 		}
-		log.Info("modem reconnected")
+		log.Info("modem reconnected",
+			zap.String("entity", "modem"))
 	}
 }
 
@@ -206,7 +225,9 @@ func serveHTTP(cfg *config.Data, b *bridge.Bridge, log *zap.Logger) (func(), err
 		return nil, fmt.Errorf("HTTP API: %w", err)
 	}
 	if ip := net.ParseIP(cfg.HTTPHost); cfg.HTTPToken == "" && cfg.HTTPHost != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		log.Warn("HTTP API reachable from the network without HTTP_TOKEN: anyone can use the phone line")
+		log.Warn("HTTP API exposed without authentication",
+			zap.String("entity", "http_server"),
+			zap.String("address", address))
 	}
 	server := &http.Server{
 		Handler:           api.Handler(b.Raw, cfg.HTTPToken, log),
@@ -219,7 +240,9 @@ func serveHTTP(cfg *config.Data, b *bridge.Bridge, log *zap.Logger) (func(), err
 			log.Error("HTTP server stopped", zap.Error(err))
 		}
 	}()
-	log.Info("HTTP API listening", zap.String("address", listener.Addr().String()))
+	log.Info("HTTP API started",
+		zap.String("entity", "http_server"),
+		zap.String("address", listener.Addr().String()))
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

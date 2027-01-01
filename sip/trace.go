@@ -8,6 +8,7 @@ package sip
 
 import (
 	"regexp"
+	"strings"
 
 	sipmsg "github.com/emiago/sipgo/sip"
 	"go.uber.org/zap"
@@ -20,8 +21,13 @@ type tracer struct{ log *zap.Logger }
 
 // trace logs one message at debug level, redacting digest responses and SRTP keys.
 func (t tracer) trace(direction, transport, local, remote string, message []byte) {
-	t.log.Debug("SIP message "+direction, zap.String("transport", transport), zap.String("local", local),
-		zap.String("remote", remote), zap.String("message", secrets.ReplaceAllString(string(message), "${1}[redacted]")))
+	firstLine := strings.SplitN(string(message), "\r\n", 2)[0]
+	firstLine = secrets.ReplaceAllString(firstLine, "${1}[redacted]")
+	t.log.Debug("SIP message "+direction,
+		zap.String("transport", transport),
+		zap.String("local", local),
+		zap.String("remote", remote),
+		zap.String("first_line", firstLine))
 }
 
 // SIPTraceRead logs a received SIP message.

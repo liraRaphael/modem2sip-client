@@ -167,7 +167,10 @@ func (v *voiceStream) decode(data []byte) int {
 				audio = append(audio, dle, dle)
 			case etx:
 				v.push(audio)
-				v.c.log.Info("voice stream ended by the modem", zap.Int("rx_bytes", v.rxBytes))
+				v.c.log.Info("voice stream ended",
+					zap.String("reason", "DLE ETX"),
+					zap.String("mode", v.mode),
+					zap.Int("rx_bytes", v.rxBytes))
 				v.finish()
 				return used
 			default:
@@ -256,11 +259,15 @@ func (v *voiceStream) code(b byte) {
 	case b == 'u':
 		event.Type = VoiceUnderrun
 	}
-	v.c.log.Info("modem voice event", zap.String("type", string(event.Type)), zap.String("code", string(rune(b))))
+	v.c.log.Debug("modem voice event received",
+		zap.String("entity", "voice_stream"),
+		zap.String("event_type", string(event.Type)))
 	select {
 	case v.events <- event:
 	default:
-		v.c.log.Warn("modem voice event dropped", zap.String("type", string(event.Type)))
+		v.c.log.Warn("modem voice event dropped",
+			zap.String("entity", "voice_stream"),
+			zap.String("event_type", string(event.Type)))
 	}
 }
 
@@ -361,7 +368,10 @@ func (v *voiceStream) leave() error {
 		if c.voice == v {
 			c.voice = nil
 		}
-		c.log.Debug("voice stream closed", zap.String("mode", v.mode), zap.Int("rx_bytes", v.rxBytes),
+		c.log.Debug("voice stream closed",
+			zap.String("reason", "local voice stream close"),
+			zap.String("mode", v.mode),
+			zap.Int("rx_bytes", v.rxBytes),
 			zap.Int("tx_bytes", v.txBytes), zap.Int("dropped_chunks", v.dropped))
 	}()
 

@@ -253,13 +253,19 @@ func (c *connection) write(b []byte) error {
 
 // send logs b, redacted according to command, and writes it to the port.
 func (c *connection) send(command string, b []byte) error {
-	c.log.Info("modem tx", zap.String("data", redact(command, string(b))), zap.Int("bytes", len(b)))
+	c.log.Debug("modem data sent",
+		zap.String("entity", "modem"),
+		zap.String("command", redact(command, command)),
+		zap.Int("bytes", len(b)))
 	return c.write(b)
 }
 
 // redact hides data of commands that carry secrets.
 func redact(command, data string) string {
-	if strings.Contains(strings.ToUpper(command), "+CPIN=") {
+	upper := strings.ToUpper(command)
+	if strings.Contains(upper, "+CPIN=") || strings.Contains(upper, "+CMGS=") ||
+		strings.HasPrefix(upper, "ATD") || strings.HasPrefix(upper, "ATDT") ||
+		upper == "ATA" {
 		return "[redacted]"
 	}
 	return data
@@ -359,7 +365,8 @@ func (c *connection) execute(ctx context.Context, command string, data []byte) (
 				return result{}, fmt.Errorf("write data of %q: %w", command, err)
 			}
 		case r := <-done:
-			log.Debug("modem response", zap.String("response", r.text), zap.String("raw", redact(command, r.raw)),
+			log.Debug("modem response received",
+				zap.Bool("has_response", r.text != ""),
 				zap.Duration("duration", time.Since(start)))
 			if aborted {
 				return r, ctx.Err()
@@ -380,7 +387,7 @@ func (c *connection) execute(ctx context.Context, command string, data []byte) (
 			c.mu.Lock()
 			partial := string(p.raw)
 			c.mu.Unlock()
-			log.Warn("modem response timeout", zap.String("partial", redact(command, partial)),
+			log.Warn("modem response timed out",
 				zap.Duration("duration", time.Since(start)))
 			if aborted {
 				return result{raw: partial}, ctx.Err()
@@ -412,7 +419,9 @@ func (c *connection) readLoop() {
 		}
 		if err != nil {
 			if !c.closed() {
-				c.log.Error("serial port read failed", zap.Error(err))
+				c.log.Error("serial port read failed",
+					zap.Error(err),
+					zap.String("entity", "modem"))
 			}
 			return
 		}
@@ -431,11 +440,9 @@ func (c *connection) consume(data []byte, line *[]byte) {
 	defer c.mu.Unlock()
 
 	if c.voice == nil || !c.voice.receiving() {
-		command := ""
-		if c.pending != nil {
-			command = c.pending.command
-		}
-		c.log.Debug("modem rx", zap.String("data", redact(command, string(data))), zap.Int("bytes", len(data)))
+		c.log.Debug("modem data received",
+			zap.String("entity", "modem"),
+			zap.Int("bytes", len(data)))
 	}
 
 	for i := 0; i < len(data); i++ {
@@ -513,8 +520,11 @@ func (c *connection) handleLine(line string) {
 	p := c.pending
 	waiting := p != nil && (p.done != nil || p.drain != nil)
 	final := eventType == EventCallProgress || isFinal(line)
-	c.log.Debug("modem line", zap.String("line", redact(c.command(), line)), zap.String("type", string(eventType)),
-		zap.Bool("waiting", waiting), zap.Bool("final", final))
+	c.log.Debug("modem line parsed",
+		zap.String("entity", "modem"),
+		zap.String("event_type", string(eventType)),
+		zap.Bool("waiting", waiting),
+		zap.Bool("final", final))
 
 	// Call progress is both news about the line and the result of ATD/ATA.
 	if eventType != EventUnsolicited || !waiting {

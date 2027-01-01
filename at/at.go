@@ -88,7 +88,17 @@ func (g *generic) sendContext(ctx context.Context, command string) (string, erro
 		}
 		return "", fmt.Errorf("%s: %w", command, err)
 	}
-	zap.L().Named("at").Debug("command result", zap.String("command", command), zap.String("response", response))
+	commandForLog := command
+	upperCommand := strings.ToUpper(command)
+	if strings.Contains(upperCommand, "+CPIN=") ||
+		strings.Contains(upperCommand, "+CMGS=") ||
+		strings.HasPrefix(upperCommand, "ATD") ||
+		upperCommand == "ATA" {
+		commandForLog = "[redacted]"
+	}
+	zap.L().Named("at").Debug("AT command completed",
+		zap.String("entity", "modem"),
+		zap.String("command", commandForLog))
 	// The final result code is the last line.
 	result := response[strings.LastIndex(response, "\n")+1:]
 	ok := result == "OK" || result == "VCON" || strings.HasPrefix(result, "CONNECT")
