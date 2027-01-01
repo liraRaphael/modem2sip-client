@@ -7,6 +7,7 @@ Authors: liraRaphael and Claude (AI)
 package filter
 
 import (
+	"fmt"
 	"math"
 	"math/cmplx"
 
@@ -100,6 +101,9 @@ func (d *delayEstimator) estimate() (int, bool) {
 	}
 	mean := total / float64(d.maxDelay+1)
 	delay := d.maxDelay - at
-	d.log.Debug("echo delay estimate", zap.Int("samples", delay), zap.Float64("confidence", peak/(mean+1e-12)))
+	d.log.Debug("echo delay estimate",
+		zap.Int("samples", delay),
+		zap.Float64("confidence", peak/(mean+1e-12)),
+		zap.String("raw_estimate", fmt.Sprintf("samples=%d confidence=%g", delay, peak/(mean+1e-12))))
 	return delay, peak > delayConfidence*mean
 }

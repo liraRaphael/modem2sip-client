@@ -15,7 +15,6 @@ import (
 
 	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/modem"
-	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -132,9 +131,11 @@ func (s *session) fromLine(ctx context.Context) {
 	}
 	s.log.Info("call received from line",
 		zap.String("entity", "line_call"),
-		zap.String("caller_id_masked", observability.Phone(id.number)),
-		zap.Bool("caller_name_present", observability.Name(id.name)),
-		zap.String("extension_masked", observability.Phone(s.config.Extension)))
+		zap.String("caller_id", id.number),
+		zap.String("caller_name", id.name),
+		zap.String("caller_date", id.date),
+		zap.String("caller_time", id.time),
+		zap.String("extension", s.config.Extension))
 	s.origin = id.number
 
 	if !s.waitRings(ctx, rings) {
@@ -226,8 +227,8 @@ func (s *session) toLine(ctx context.Context, call sip.Call) {
 	number := call.Number()
 	s.log.Info("call initiated to line",
 		zap.String("entity", "sip_call"),
-		zap.String("destination_masked", observability.Phone(number)),
-		zap.String("caller_id_masked", observability.Phone(call.CallerID())))
+		zap.String("destination", number),
+		zap.String("caller_id", call.CallerID()))
 	s.origin, s.destination = call.CallerID(), number
 	s.placeOnLine(ctx, call, number, false)
 }
@@ -263,7 +264,8 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 	}
 	if err != nil {
 		s.log.Error("dialing on line failed",
-			zap.String("destination_masked", observability.Phone(number)),
+			zap.String("destination", number),
+			zap.String("raw_destination", number),
 			zap.Error(err),
 			zap.String("entity", "line_call"))
 		s.release()
@@ -320,7 +322,7 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 		s.log.Info("call finished",
 			zap.String("reason", reason),
 			zap.Duration("duration", time.Since(started)),
-			zap.String("number_masked", observability.Phone(call.Number())))
+			zap.String("number", call.Number()))
 	}()
 
 	var limit <-chan time.Time
@@ -338,14 +340,16 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 			reason = "Asterisk hung up"
 			s.log.Info("remote call hangup received",
 				zap.String("entity", "sip_call"),
-				zap.String("number_masked", observability.Phone(call.Number())))
+				zap.String("number", call.Number()),
+				zap.String("raw_number", call.Number()))
 			return
 		case lineReason := <-media.ended:
 			reason = lineReason
 			s.log.Info("line hangup detected",
 				zap.String("entity", "line_call"),
 				zap.String("reason", lineReason),
-				zap.String("number_masked", observability.Phone(call.Number())))
+				zap.String("number", call.Number()),
+				zap.String("raw_number", call.Number()))
 			return
 		case event := <-s.events:
 			if event.Line == "NO CARRIER" {
@@ -353,7 +357,8 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 				s.log.Info("line hangup detected",
 					zap.String("entity", "line_call"),
 					zap.String("reason", event.Line),
-					zap.String("number_masked", observability.Phone(call.Number())))
+					zap.String("number", call.Number()),
+					zap.String("raw_number", call.Number()))
 				return
 			}
 		case number := <-call.Transfers():
@@ -365,7 +370,8 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 			reason = "maximum duration"
 			s.log.Info("call reached the maximum duration",
 				zap.Duration("maximum", s.config.MaxDuration),
-				zap.String("number_masked", observability.Phone(call.Number())))
+				zap.String("number", call.Number()),
+				zap.String("raw_number", call.Number()))
 			return
 		}
 	}
@@ -376,7 +382,8 @@ func (s *session) talk(ctx context.Context, call sip.Call, media *audio) {
 func (s *session) transfer(ctx context.Context, number string) {
 	s.log.Info("line transfer initiated",
 		zap.String("entity", "line_call"),
-		zap.String("destination_masked", observability.Phone(number)))
+		zap.String("destination", number),
+		zap.String("raw_destination", number))
 	for _, tones := range []string{"!", number} {
 		if err := s.line.SendTones(tones); err != nil {
 			s.log.Warn("transfer failed", zap.Error(err))

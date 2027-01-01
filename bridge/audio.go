@@ -20,7 +20,6 @@ import (
 
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
-	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -56,7 +55,8 @@ func (a *audio) end(reason string) {
 	a.endOnce.Do(func() {
 		a.s.log.Info("line audio ended",
 			zap.String("reason", reason),
-			zap.String("number_masked", observability.Phone(a.call.Number())))
+			zap.String("number", a.call.Number()),
+			zap.String("raw_reason", reason))
 		select {
 		case a.ended <- reason:
 		default:
@@ -132,7 +132,9 @@ func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error)
 		}
 		_, err := io.Copy(call, source)
 		if err != nil && !errors.Is(err, sip.ErrCallEnded) {
-			s.log.Debug("audio to Asterisk stopped", zap.Error(err))
+			s.log.Debug("audio to Asterisk stopped",
+				zap.Error(err),
+				zap.String("raw_reason", err.Error()))
 		}
 		fromLine.Close()
 	})
@@ -151,11 +153,12 @@ func (a *audio) pump(stream modem.VoiceStream, out io.Writer) <-chan struct{} {
 			a.s.log.Warn("audio from modem stopped",
 				zap.String("reason", "read error"),
 				zap.Error(err),
-				zap.String("number_masked", observability.Phone(a.call.Number())))
+				zap.String("number", a.call.Number()))
 		} else {
 			a.s.log.Debug("audio from the modem stopped",
 				zap.String("reason", "EOF"),
-				zap.String("number_masked", observability.Phone(a.call.Number())))
+				zap.String("number", a.call.Number()),
+				zap.String("raw_reason", "EOF"))
 		}
 	})
 	a.wg.Go(func() {

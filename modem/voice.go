@@ -261,7 +261,9 @@ func (v *voiceStream) code(b byte) {
 	}
 	v.c.log.Debug("modem voice event received",
 		zap.String("entity", "voice_stream"),
-		zap.String("event_type", string(event.Type)))
+		zap.String("event_type", string(event.Type)),
+		zap.String("raw_code", string(rune(b))),
+		zap.Uint8("raw_byte", b))
 	select {
 	case v.events <- event:
 	default:
@@ -371,6 +373,7 @@ func (v *voiceStream) leave() error {
 		c.log.Debug("voice stream closed",
 			zap.String("reason", "local voice stream close"),
 			zap.String("mode", v.mode),
+			zap.String("raw_mode", v.mode),
 			zap.Int("rx_bytes", v.rxBytes),
 			zap.Int("tx_bytes", v.txBytes), zap.Int("dropped_chunks", v.dropped))
 	}()

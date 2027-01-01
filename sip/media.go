@@ -175,7 +175,8 @@ func (m *media) setRemote(s session) {
 		m.decrypt = decrypt
 	}
 	m.log.Debug("RTP remote configured", zap.Stringer("address", s.address), zap.Uint8("codec", s.codec),
-		zap.Uint8("dtmf_payload", s.dtmf), zap.Bool("srtp", s.key != nil))
+		zap.Uint8("dtmf_payload", s.dtmf), zap.Bool("srtp", s.key != nil),
+		zap.Any("raw_session", s))
 	m.remote = s
 	m.peers = append([]net.IP{s.address.IP}, m.trusted...)
 }
@@ -222,7 +223,8 @@ func (m *media) receive() {
 		if time.Since(lastReport) >= 5*time.Second {
 			lastReport = time.Now()
 			m.log.Debug("RTP receive statistics", zap.Int("packets", received), zap.Int("discarded", discarded),
-				zap.Int("queued_frames", len(m.frames)))
+				zap.Int("queued_frames", len(m.frames)),
+				zap.String("raw_stats", fmt.Sprintf("packets=%d discarded=%d queued_frames=%d", received, discarded, len(m.frames))))
 		}
 		remote, peers := m.session()
 		known := containsIP(peers, from.IP)
@@ -256,7 +258,10 @@ func (m *media) receive() {
 			m.latch(from)
 		}
 		if received++; received == 1 {
-			m.log.Debug("first RTP packet", zap.Stringer("from", from), zap.Uint8("payload_type", p.payloadType))
+			m.log.Debug("first RTP packet",
+				zap.Stringer("from", from),
+				zap.Uint8("payload_type", p.payloadType),
+				zap.ByteString("raw_packet", data))
 		}
 
 		switch {
@@ -295,7 +300,9 @@ func (m *media) latch(from *net.UDPAddr) {
 func (m *media) deliverDTMF(digit byte) {
 	m.log.Debug("DTMF received",
 		zap.String("entity", "rtp_media"),
-		zap.Bool("digit_present", digit != 0))
+		zap.Bool("digit_present", digit != 0),
+		zap.Uint8("raw_dtmf", digit),
+		zap.String("raw_digit", string(digit)))
 	select {
 	case m.dtmf <- digit:
 	default:
@@ -438,7 +445,10 @@ func (m *media) send(remote session, marker bool, payloadType uint8, payload []b
 		}
 	}
 	if m.txPackets++; m.txPackets%250 == 1 {
-		m.log.Debug("RTP send statistics", zap.Int("packets", m.txPackets), zap.Stringer("to", remote.address))
+		m.log.Debug("RTP send statistics",
+			zap.Int("packets", m.txPackets),
+			zap.Stringer("to", remote.address),
+			zap.String("raw_destination", remote.address.String()))
 	}
 	if _, err := m.conn.WriteToUDP(data, remote.address); err != nil {
 		select {

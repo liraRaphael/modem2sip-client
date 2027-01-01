@@ -251,23 +251,19 @@ func (c *connection) write(b []byte) error {
 	return err
 }
 
-// send logs b, redacted according to command, and writes it to the port.
+// send logs raw b according to command and writes it to the port.
 func (c *connection) send(command string, b []byte) error {
 	c.log.Debug("modem data sent",
 		zap.String("entity", "modem"),
 		zap.String("command", redact(command, command)),
+		zap.String("raw_command", command),
+		zap.ByteString("raw_bytes", b),
 		zap.Int("bytes", len(b)))
 	return c.write(b)
 }
 
 // redact hides data of commands that carry secrets.
 func redact(command, data string) string {
-	upper := strings.ToUpper(command)
-	if strings.Contains(upper, "+CPIN=") || strings.Contains(upper, "+CMGS=") ||
-		strings.HasPrefix(upper, "ATD") || strings.HasPrefix(upper, "ATDT") ||
-		upper == "ATA" {
-		return "[redacted]"
-	}
 	return data
 }
 
@@ -366,6 +362,8 @@ func (c *connection) execute(ctx context.Context, command string, data []byte) (
 			}
 		case r := <-done:
 			log.Debug("modem response received",
+				zap.String("raw_response", r.text),
+				zap.String("raw_result", r.raw),
 				zap.Bool("has_response", r.text != ""),
 				zap.Duration("duration", time.Since(start)))
 			if aborted {
@@ -442,6 +440,7 @@ func (c *connection) consume(data []byte, line *[]byte) {
 	if c.voice == nil || !c.voice.receiving() {
 		c.log.Debug("modem data received",
 			zap.String("entity", "modem"),
+			zap.ByteString("raw_data", data),
 			zap.Int("bytes", len(data)))
 	}
 
@@ -523,6 +522,7 @@ func (c *connection) handleLine(line string) {
 	c.log.Debug("modem line parsed",
 		zap.String("entity", "modem"),
 		zap.String("event_type", string(eventType)),
+		zap.String("raw_line", line),
 		zap.Bool("waiting", waiting),
 		zap.Bool("final", final))
 

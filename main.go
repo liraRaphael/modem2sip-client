@@ -71,16 +71,6 @@ func newLogger(level, format string) (*zap.Logger, error) {
 	return settings.Build()
 }
 
-// redacted is the configuration without its secrets, to be logged.
-func redacted(cfg config.Data) config.Data {
-	for _, secret := range []*string{&cfg.SIPPassword, &cfg.ModemPIN, &cfg.HTTPToken, &cfg.ModemInitCommands} {
-		if *secret != "" {
-			*secret = "[redacted]"
-		}
-	}
-	return cfg
-}
-
 // run starts every component and serves calls until ctx is cancelled. It returns
 // startup errors; a modem lost afterwards is reopened instead.
 func run(ctx context.Context) error {
@@ -101,7 +91,9 @@ func run(ctx context.Context) error {
 		zap.String("log_format", cfg.LogFormat),
 		zap.Bool("sip_enabled", cfg.SIPEnabled),
 		zap.Bool("http_enabled", cfg.HTTPEnabled),
-		zap.String("modem_line_type", cfg.ModemLineType))
+		zap.String("modem_line_type", cfg.ModemLineType),
+		zap.String("raw_modem_port", cfg.ModemPortName),
+		zap.String("raw_sip_server", cfg.SIPServer))
 	if log.Core().Enabled(zap.DebugLevel) {
 		sip.Trace(log.Named("sip.trace"))
 	}
@@ -399,7 +391,10 @@ func setupModem(cfg *config.Data, m modem.Modem) error {
 	}
 
 	for i, step := range steps {
-		zap.L().Debug("modem setup step", zap.Int("step", i+1), zap.Int("of", len(steps)))
+		zap.L().Debug("modem setup step",
+			zap.Int("step", i+1),
+			zap.Int("of", len(steps)),
+			zap.String("raw_step", fmt.Sprintf("step=%d/%d", i+1, len(steps))))
 		if err := step(); err != nil {
 			return err
 		}

@@ -82,7 +82,9 @@ func (f *fixedLine) Duplex(ctx context.Context) (modem.VoiceStream, error) {
 
 // stream starts voice data with the given command.
 func (f *fixedLine) stream(ctx context.Context, command string) (modem.VoiceStream, error) {
-	zap.L().Named("at").Info("starting voice stream", zap.String("command", command))
+	zap.L().Named("at").Info("starting voice stream",
+		zap.String("command", command),
+		zap.String("raw_command", command))
 	if err := f.ensureVoiceClass(); err != nil {
 		return nil, err
 	}

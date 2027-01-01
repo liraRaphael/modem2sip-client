@@ -20,7 +20,6 @@ import (
 	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
-	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -238,6 +237,7 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			b.log.Debug("modem event received",
 				zap.String("entity", "modem"),
 				zap.String("event_type", string(event.Type)),
+				zap.String("raw_line", event.Line),
 				zap.Bool("line_state_reported", event.Line != ""))
 			if event.Type == modem.EventRinging {
 				b.log.Info("RING: the line is ringing", zap.Bool("call_in_progress", done != nil), zap.Bool("sip_enabled", b.sip != nil))
@@ -271,7 +271,7 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			case done != nil:
 				b.log.Warn("line busy; call rejected",
 					zap.String("entity", "sip_call"),
-					zap.String("number_masked", observability.Phone(call.Number())))
+					zap.String("number", call.Number()))
 				b.reject(call, statusBusy)
 			case b.config.IVRExtension != "" && call.Number() == b.config.IVRExtension:
 				start(func(ctx context.Context, s *session) { s.ivr(ctx, call) })
@@ -280,7 +280,9 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			}
 		case <-done:
 			done = nil
-			b.log.Debug("line idle")
+			b.log.Debug("line idle",
+				zap.String("entity", "modem"),
+				zap.String("raw_state", "line_idle"))
 		}
 	}
 }
@@ -289,7 +291,7 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 func (b *Bridge) reject(call sip.Call, status int) {
 	b.log.Info("call rejected",
 		zap.String("entity", "sip_call"),
-		zap.String("number_masked", observability.Phone(call.Number())),
+		zap.String("number", call.Number()),
 		zap.Int("sip_status", status))
 	if err := call.Reject(status); err != nil {
 		b.log.Warn("SIP reject failed", zap.Error(err))

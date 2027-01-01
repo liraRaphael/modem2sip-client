@@ -83,7 +83,9 @@ func (s *session) busyOnLine(ctx context.Context) {
 	tctx, cancel := context.WithTimeout(ctx, s.config.Tones.BusyFor)
 	defer cancel()
 	if err := playTone(tctx, stream, s.config.Tones.busyTone(), s.config.Format); err != nil {
-		s.log.Debug("busy tone on the line stopped", zap.Error(err))
+		s.log.Debug("busy tone on the line stopped",
+			zap.Error(err),
+			zap.String("raw_reason", err.Error()))
 	}
 	if err := stream.Close(); err != nil {
 		s.log.Warn("could not close the voice stream", zap.Error(err))
@@ -96,6 +98,8 @@ func (s *session) busyToCall(ctx context.Context, call sip.Call) {
 	tctx, cancel := context.WithTimeout(ctx, s.config.Tones.BusyFor)
 	defer cancel()
 	if err := playTone(tctx, call, s.config.Tones.busyTone(), filter.PCM16); err != nil {
-		s.log.Debug("busy tone to Asterisk stopped", zap.Error(err))
+		s.log.Debug("busy tone to Asterisk stopped",
+			zap.Error(err),
+			zap.String("raw_reason", err.Error()))
 	}
 }

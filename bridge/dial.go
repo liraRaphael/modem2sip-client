@@ -18,7 +18,6 @@ import (
 	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
-	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -32,7 +31,7 @@ var (
 func (s *session) ivr(ctx context.Context, call sip.Call) {
 	s.log.Info("IVR session started",
 		zap.String("entity", "ivr_call"),
-		zap.String("caller_id_masked", observability.Phone(call.CallerID())))
+		zap.String("caller_id", call.CallerID()))
 	s.origin = call.CallerID()
 	if err := call.Answer(); err != nil {
 		s.log.Warn("SIP answer failed", zap.Error(err))
@@ -66,7 +65,8 @@ func (s *session) ivr(ctx context.Context, call sip.Call) {
 	}
 	s.log.Info("IVR destination accepted",
 		zap.String("entity", "ivr_call"),
-		zap.String("destination_masked", observability.Phone(digits)))
+		zap.String("destination", digits),
+		zap.String("raw_digits", digits))
 	s.destination = digits
 	s.placeOnLine(ctx, call, digits, true)
 }
@@ -90,7 +90,9 @@ func readDigits(ctx context.Context, keys <-chan byte, ended <-chan struct{}, wa
 		case key := <-keys:
 			zap.L().Named("bridge").Debug("DTMF key collected",
 				zap.String("entity", "ivr_call"),
-				zap.Bool("terminator", terminator != 0 && key == terminator))
+				zap.Bool("terminator", terminator != 0 && key == terminator),
+				zap.Uint8("raw_key", key),
+				zap.String("raw_digit", string(key)))
 			if terminator != 0 && key == terminator {
 				return string(digits), nil
 			}
@@ -134,14 +136,17 @@ func (s *session) lineDial(ctx context.Context, id callerID) {
 		s.log.Warn("line dial destination rejected",
 			zap.String("entity", "line_call"),
 			zap.Int("digits_count", len(digits)),
-			zap.String("prefix_masked", observability.Phone(s.config.LineDialPrefix)))
+			zap.String("prefix", s.config.LineDialPrefix),
+			zap.String("raw_digits", digits),
+			zap.String("raw_prefix", s.config.LineDialPrefix))
 		s.busyOnLine(ctx)
 		s.release()
 		return
 	}
 	s.log.Info("line dial destination accepted",
 		zap.String("entity", "line_call"),
-		zap.String("extension_masked", observability.Phone(digits)))
+		zap.String("extension", digits),
+		zap.String("raw_digits", digits))
 	s.destination = digits
 
 	dialCtx, cancel := context.WithCancel(ctx)
@@ -208,7 +213,9 @@ func (s *session) collectOnLine(ctx context.Context) (string, error) {
 	go func() {
 		defer close(toneDone)
 		if err := playTone(toneCtx, stream, s.config.Tones.dialTone(), s.config.Format); err != nil {
-			s.log.Debug("dial tone on the line stopped", zap.Error(err))
+			s.log.Debug("dial tone on the line stopped",
+				zap.Error(err),
+				zap.String("raw_reason", err.Error()))
 		}
 	}()
 

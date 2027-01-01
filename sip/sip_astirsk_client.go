@@ -219,7 +219,7 @@ func (a *asteriskClient) start(ctx context.Context) error {
 	a.registration = reg
 	a.log.Info("SIP registration completed",
 		zap.String("entity", "sip_registration"),
-		zap.String("username_masked", observability.Phone(a.config.Username)),
+		zap.String("username", a.config.Username),
 		zap.Duration("granted", granted))
 	a.background.Go(func() {
 		reg.keep(listenCtx, a.config.RegisterExpiry, granted, a.log)
@@ -367,9 +367,10 @@ func (a *asteriskClient) Dial(ctx context.Context, number string, options DialOp
 	c.timeout = a.config.RequestTimeout
 	a.log.Info("call dialing",
 		zap.String("entity", "sip_call"),
-		zap.String("destination_masked", observability.Phone(number)),
-		zap.String("caller_id_masked", observability.Phone(options.CallerID)),
-		zap.Bool("caller_name_present", observability.Name(options.CallerName)))
+		zap.String("destination", number),
+		zap.String("caller_id", options.CallerID),
+		zap.String("caller_name", options.CallerName),
+		zap.Any("raw_dial_options", options))
 	// Close cancels the context to give up a call still being dialed. It must be
 	// set before the call is tracked.
 	ctx, c.cancel = context.WithCancel(ctx)
@@ -420,9 +421,10 @@ func (a *asteriskClient) invite(ctx context.Context, c *call, options DialOption
 		OnResponse: func(res *sipmsg.Response) error {
 			a.log.Info("call progress received",
 				zap.String("entity", "sip_call"),
-				zap.String("number_masked", observability.Phone(c.number)),
+				zap.String("number", c.number),
 				zap.Int("sip_status", res.StatusCode),
-				zap.String("reason", res.Reason))
+				zap.String("reason", res.Reason),
+				zap.String("raw_response", res.String()))
 			if early || options.OnEarlyMedia == nil || !res.IsProvisional() || len(res.Body()) == 0 {
 				return nil
 			}
@@ -530,9 +532,10 @@ func (a *asteriskClient) onInvite(req *sipmsg.Request, tx sipmsg.ServerTransacti
 	a.log.Info("call received",
 		zap.String("entity", "sip_call"),
 		zap.String("call_id", callID),
-		zap.String("destination_masked", observability.Phone(req.Recipient.User)),
-		zap.String("caller_id_masked", observability.Phone(callerID)),
-		zap.String("source", req.Source()))
+		zap.String("destination", req.Recipient.User),
+		zap.String("caller_id", callerID),
+		zap.String("source", req.Source()),
+		zap.String("raw_request", req.String()))
 
 	dialog, err := a.dialogs.ReadInvite(req, tx)
 	if err != nil {
@@ -589,8 +592,11 @@ func (a *asteriskClient) onReinvite(req *sipmsg.Request, tx sipmsg.ServerTransac
 
 	a.log.Info("call re-INVITE received",
 		zap.String("entity", "sip_call"),
-		zap.String("number_masked", observability.Phone(c.number)),
+		zap.String("number", c.number),
 		zap.String("call_id", c.callID))
+	a.log.Debug("SIP re-INVITE raw",
+		zap.String("entity", "sip_call"),
+		zap.String("raw_request", req.String()))
 	res := sipmsg.NewSDPResponseFromRequest(req, c.answerSDP())
 	res.AppendHeader(sipmsg.HeaderClone(&a.dialogs.ContactHDR))
 	if err := tx.Respond(res); err != nil {
@@ -635,8 +641,9 @@ func (a *asteriskClient) onBye(req *sipmsg.Request, tx sipmsg.ServerTransaction)
 	fields := []zap.Field{
 		zap.String("event", "sip_bye_received"),
 		zap.String("entity", "sip_call"),
-		zap.String("number_masked", observability.Phone(c.number)),
+		zap.String("number", c.number),
 		zap.String("reason", reason),
+		zap.String("raw_request", req.String()),
 	}
 	fields = append(fields, observability.Call(c.callID, c.media.port())...)
 	a.log.Info("remote call hangup received", fields...)
@@ -730,7 +737,8 @@ func (a *asteriskClient) onRefer(req *sipmsg.Request, tx sipmsg.ServerTransactio
 	}
 	if !a.config.AllowTransfer || !isDialable(number) {
 		a.log.Warn("call transfer refused",
-			zap.String("destination_masked", observability.Phone(number)),
+			zap.String("destination", number),
+			zap.String("raw_destination", number),
 			zap.Bool("transfer_enabled", a.config.AllowTransfer),
 			zap.String("entity", "sip_call"))
 		a.respond(req, tx, sipmsg.StatusGlobalDecline, "Decline")
@@ -738,7 +746,8 @@ func (a *asteriskClient) onRefer(req *sipmsg.Request, tx sipmsg.ServerTransactio
 	}
 	a.log.Info("call transfer requested",
 		zap.String("entity", "sip_call"),
-		zap.String("destination_masked", observability.Phone(number)))
+		zap.String("destination", number),
+		zap.String("raw_destination", number))
 	a.respond(req, tx, sipmsg.StatusAccepted, "Accepted")
 
 	// The subscription of the REFER ends right away.

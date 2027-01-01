@@ -42,7 +42,10 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 		log.Debug("HTTP request received",
 			zap.String("method", r.Method),
 			zap.String("path", r.URL.Path),
-			zap.String("content_type", r.Header.Get("Content-Type")), zap.String("user_agent", r.UserAgent()))
+			zap.String("raw_request_uri", r.RequestURI),
+			zap.String("raw_authorization", r.Header.Get("Authorization")),
+			zap.String("content_type", r.Header.Get("Content-Type")),
+			zap.String("user_agent", r.UserAgent()))
 
 		reply := func(status int, body string) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -96,17 +99,14 @@ func Handler(send Sender, token string, log *zap.Logger) http.Handler {
 			}
 		}
 		logged := command
-		if strings.Contains(upper, "+CPIN=") ||
-			strings.Contains(upper, "+CMGS=") ||
-			strings.HasPrefix(upper, "ATD") ||
-			upper == "ATA" {
-			logged = "[redacted]"
-		}
-		log.Info("AT command accepted", zap.String("command", logged))
+		log.Info("AT command accepted", zap.String("command", logged),
+			zap.String("raw_command", logged))
 
 		response, err := send(r.Context(), command)
 		if logged == command {
 			log.Debug("modem command response",
+				zap.String("raw_command", logged),
+				zap.String("raw_response", response),
 				zap.Int("response_bytes", len(response)),
 				zap.Error(err))
 		}
