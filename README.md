@@ -249,14 +249,14 @@ Commands such as `ATZ`, `AT&F` or `AT+FCLASS=0` undo the modem setup. On `fxo`, 
 
 ## Logs
 
-Logs use [zap](https://github.com/uber-go/zap) and are written to standard error, as text or JSON (`LOG_FORMAT`). At the `info` level, every modem event is logged (`RING` also has its own message), as are voice events (`<DLE>` codes), keys pressed and SIP calls. With `LOG_LEVEL=debug`, the following also appear:
+Logs use [zap](https://github.com/uber-go/zap) and are written to standard error, as text or JSON (`LOG_FORMAT`). At the `info` level, every modem event is logged (`RING` also has its own message), as are voice events (`<DLE>` codes), keys pressed, SIP calls and how long each dial on the phone line took (`line dial returned`). With `LOG_LEVEL=debug`, the following also appear:
 
 - each byte sent and received from the modem in command mode, each interpreted line and the time of each response;
 - `<DLE>` codes and statistics of the voice stream;
 - complete SIP messages and RTP statistics;
 - echo delay estimates, HTTP requests and the loaded configuration.
 
-Audio is not logged byte by byte. The SIP password, PIN, API token, authentication response and SRTP keys are hidden. Phone numbers and caller names **do appear** in the logs.
+Audio is not logged byte by byte. The SIP password, PIN, API token, authentication response and SRTP keys are hidden, and so are the data of the `ATD`, `ATA`, `AT+CPIN` and `AT+CMGS` commands in the modem logs (the dialed number and the responses to them). Phone numbers and caller names **still appear** in the `bridge` and SIP logs, such as the destination of each call.
 
 ## Disabling SIP or HTTP
 

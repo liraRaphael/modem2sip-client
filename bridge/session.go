@@ -235,7 +235,9 @@ func (s *session) toLine(ctx context.Context, call sip.Call) {
 
 // placeOnLine dials number on the line and joins it to the SIP call. An
 // unanswered SIP call is answered once the line is dialed. An answered one, as
-// with the IVR, hears the busy tone when the line cannot be dialed.
+// with the IVR, hears the busy tone when the line cannot be dialed. It logs how
+// long selecting the line and dialing took, which shows a modem that does not
+// answer the dial command until its timeout.
 func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string, answered bool) {
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -250,10 +252,15 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 		}
 	}()
 
+	started := time.Now()
 	err := s.line.SelectLine(at.LineOn)
 	if err == nil {
 		err = s.line.DialContext(dialCtx, number)
 	}
+	s.log.Info("line dial returned",
+		zap.String("entity", "line_call"),
+		zap.Duration("duration", time.Since(started)),
+		zap.Bool("ok", err == nil))
 	cancel()
 	<-watching
 	select {
