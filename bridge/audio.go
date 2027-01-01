@@ -130,11 +130,31 @@ func (s *session) startAudio(ctx context.Context, call sip.Call) (*audio, error)
 		if a.rec != nil {
 			source = io.TeeReader(source, writerFunc(a.rec.writeLine))
 		}
-		_, err := io.Copy(call, source)
-		if err != nil && !errors.Is(err, sip.ErrCallEnded) {
-			s.log.Debug("audio to Asterisk stopped",
-				zap.Error(err),
-				zap.String("raw_reason", err.Error()))
+		buf := make([]byte, frameBytes)
+		var writeFailed sync.Once
+		for {
+			n, err := source.Read(buf)
+			if n > 0 {
+				if _, writeErr := call.Write(buf[:n]); writeErr != nil {
+					if errors.Is(writeErr, sip.ErrCallEnded) {
+						break
+					}
+					writeFailed.Do(func() {
+						s.log.Debug("audio to Asterisk write failed",
+							zap.Error(writeErr),
+							zap.String("raw_reason", writeErr.Error()))
+					})
+				}
+			}
+			if err != nil {
+				if err != io.EOF && !errors.Is(err, sip.ErrCallEnded) {
+					s.log.Debug("audio from modem stopped",
+						zap.String("reason", "read error"),
+						zap.Error(err),
+						zap.String("number", call.Number()))
+				}
+				break
+			}
 		}
 		fromLine.Close()
 	})

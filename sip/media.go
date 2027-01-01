@@ -145,6 +145,12 @@ func newMedia(config Config, trusted []net.IP) (*media, error) {
 // listenRTP opens a UDP socket on ip, using the first free even port of the range.
 // A zero portMin lets the system choose the port.
 func listenRTP(ip net.IP, portMin, portMax int) (*net.UDPConn, error) {
+	// A loopback binding cannot send RTP to a remote interface on Windows.
+	// Use the wildcard for loopback configuration and keep the announced
+	// SDP address independent from the socket bind address.
+	if ip == nil || ip.IsLoopback() {
+		ip = net.IPv4zero
+	}
 	if portMin == 0 {
 		return net.ListenUDP("udp", &net.UDPAddr{IP: ip})
 	}
