@@ -18,11 +18,14 @@ type Format int
 const (
 	PCM16 Format = iota // signed 16-bit, little endian
 	PCMU8               // unsigned 8-bit
+	// PCMS8 is signed 8-bit. Only the bridge reads or writes it, converting to
+	// PCM16 first: the filters always get PCM16.
+	PCMS8
 )
 
 // size is the number of bytes of one sample.
 func (f Format) size() int {
-	if f == PCMU8 {
+	if f == PCMU8 || f == PCMS8 {
 		return 1
 	}
 	return 2

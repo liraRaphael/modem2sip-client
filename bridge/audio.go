@@ -380,7 +380,7 @@ type decoder struct {
 	pending []byte
 }
 
-// Read implements io.Reader, converting unsigned 8-bit audio to PCM16 when the modem does not send PCM16.
+// Read implements io.Reader, converting 8-bit audio (unsigned or signed) to PCM16 when the modem does not send PCM16.
 func (d *decoder) Read(p []byte) (int, error) {
 	if d.format == filter.PCM16 {
 		return d.src.Read(p)
@@ -389,7 +389,7 @@ func (d *decoder) Read(p []byte) (int, error) {
 		buf := make([]byte, frameBytes/2)
 		n, err := d.src.Read(buf)
 		for _, b := range buf[:n] {
-			d.pending = binary.LittleEndian.AppendUint16(d.pending, uint16((int(b)-128)<<8))
+			d.pending = binary.LittleEndian.AppendUint16(d.pending, uint16(toPCM16(b, d.format)))
 		}
 		if n == 0 {
 			return 0, err
@@ -409,12 +409,30 @@ func toSamples(b []byte) []int16 {
 	return out
 }
 
-// encode writes samples in the format of the modem.
+// toPCM16 converts one 8-bit sample of format f to PCM16. Unsigned silence is 128,
+// signed silence is 0.
+func toPCM16(b byte, f filter.Format) int16 {
+	if f == filter.PCMS8 {
+		return int16(int8(b)) << 8
+	}
+	return int16(int(b)-128) << 8
+}
+
+// fromPCM16 converts a PCM16 sample to one 8-bit sample of format f, saturating
+// at the limits of the format.
+func fromPCM16(s int16, f filter.Format) byte {
+	if f == filter.PCMS8 {
+		return byte(int8(min(max((int(s)+128)>>8, -128), 127)))
+	}
+	return byte(min((int(s)+128)>>8, 127) + 128)
+}
+
+// encode writes samples in the 8-bit or 16-bit format of the modem.
 func encode(samples []int16, format filter.Format) []byte {
 	var out []byte
 	for _, s := range samples {
-		if format == filter.PCMU8 {
-			out = append(out, byte(min((int(s)+128)>>8, 127)+128))
+		if format == filter.PCMU8 || format == filter.PCMS8 {
+			out = append(out, fromPCM16(s, format))
 		} else {
 			out = binary.LittleEndian.AppendUint16(out, uint16(s))
 		}

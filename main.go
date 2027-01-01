@@ -247,8 +247,11 @@ func serveHTTP(cfg *config.Data, b *bridge.Bridge, log *zap.Logger) (func(), err
 // bridgeConfig maps the application configuration to the call bridge settings.
 func bridgeConfig(cfg *config.Data) bridge.Config {
 	format := filter.PCM16
-	if strings.EqualFold(cfg.AudioFormat, "pcmu8") {
+	switch strings.ToLower(cfg.AudioFormat) {
+	case "pcmu8":
 		format = filter.PCMU8
+	case "pcms8":
+		format = filter.PCMS8
 	}
 	return bridge.Config{
 		GSM:           strings.EqualFold(cfg.ModemLineType, lineGSM),
@@ -488,7 +491,7 @@ func sipConfig(cfg *config.Data) (sip.Config, error) {
 func filterConfig(cfg *config.Data) (filter.Config, error) {
 	// The bridge converts the modem audio, so the filters always get PCM16.
 	switch strings.ToLower(cfg.AudioFormat) {
-	case "pcm16", "pcmu8":
+	case "pcm16", "pcmu8", "pcms8":
 	default:
 		return filter.Config{}, fmt.Errorf("invalid AUDIO_FORMAT %q", cfg.AudioFormat)
 	}

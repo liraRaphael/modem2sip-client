@@ -165,7 +165,7 @@ type (
 		SIPRTPSymmetric  bool   `env:"SIP_RTP_SYMMETRIC,false"` // accept audio from any source (NAT)
 
 		// Audio filters.
-		AudioFormat         string        `env:"AUDIO_FORMAT,pcmu8"` // modem format: pcmu8 or pcm16
+		AudioFormat         string        `env:"AUDIO_FORMAT,pcmu8"` // modem format: pcmu8 (unsigned 8-bit), pcms8 (signed 8-bit) or pcm16
 		AudioFrameDuration  time.Duration `env:"AUDIO_FRAME_DURATION,20ms"`
 		AudioHighPassCutoff float64       `env:"AUDIO_HIGHPASS_CUTOFF,200"` // Hz
 

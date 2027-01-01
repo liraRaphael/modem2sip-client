@@ -180,7 +180,7 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 
 | Variável | Tipo | Padrão | Valores aceitos | Para quê |
 |---|---|---|---|---|
-| `AUDIO_FORMAT` | `string` | `pcmu8` | `pcmu8` (PCM de 8 bits sem sinal, o que o modem envia), `pcm16` (PCM de 16 bits com sinal) | Formato do áudio que chega do modem. A ponte converte para 16 bits antes do processamento. |
+| `AUDIO_FORMAT` | `string` | `pcmu8` | `pcmu8` (PCM de 8 bits sem sinal, silêncio em 128), `pcms8` (PCM de 8 bits com sinal, silêncio em 0), `pcm16` (PCM de 16 bits com sinal) | Formato do áudio trocado com o modem, nos dois sentidos. A ponte converte para 16 bits antes do processamento. Use `pcms8` se o áudio da linha ficar em 0 e 255 em vez de perto de 128. |
 | `AUDIO_FRAME_DURATION` | `duration` | `20ms` | `5ms` a `200ms` | Duração de cada quadro de áudio processado pelos filtros. |
 | `AUDIO_HIGHPASS_CUTOFF` | `float64` | `200` | `1` a `3999` (Hz) | Frequência de corte do filtro passa-altas, que remove zumbido e ruído de baixa frequência. |
 

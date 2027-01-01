@@ -128,7 +128,7 @@ func (c *Data) Validate() error {
 		errs = append(errs, errors.New("SIP_TLS_CERT and SIP_TLS_KEY must be set together"))
 	}
 
-	oneOf("AUDIO_FORMAT", c.AudioFormat, "pcmu8", "pcm16")
+	oneOf("AUDIO_FORMAT", c.AudioFormat, "pcmu8", "pcms8", "pcm16")
 	duration("AUDIO_FRAME_DURATION", c.AudioFrameDuration, 5*time.Millisecond, 200*time.Millisecond)
 	number("AUDIO_HIGHPASS_CUTOFF", c.AudioHighPassCutoff, 1, 3999)
 	duration("ECHO_DELAY", c.EchoDelay, 0, 2*time.Second)
