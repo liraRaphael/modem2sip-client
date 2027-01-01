@@ -267,6 +267,8 @@ func bridgeConfig(cfg *config.Data) bridge.Config {
 		DTMFDuration:  cfg.SIPDTMFDuration,
 		DTMFLevel:     cfg.CallDTMFLevel,
 
+		VoiceSetup: func(line at.ATFixedLine) error { return runSteps(voiceSteps(cfg, line)) },
+
 		MaxDuration:      cfg.CallMaxDuration,
 		UnderrunRepeats:  cfg.CallUnderrunRepeats,
 		AnswerAfterRings: cfg.CallAnswerAfterRings,
@@ -346,30 +348,13 @@ func setupModem(cfg *config.Data, m modem.Modem) error {
 	case lineFXO:
 		line := at.NewATFixedLine(m)
 		commands = line
-		add(line.SetVoiceMode)
-		if cfg.ModemVoiceCodec >= 0 {
-			add(func() error { return line.SetVoiceCodec(cfg.ModemVoiceCodec, cfg.ModemVoiceSampleRate) })
-		}
-		add(func() error { return line.SetCallerID(cfg.ModemCallerID) })
+		// The country goes first, outside voice class.
 		if cfg.ModemCountryCode != "" {
 			add(func() error { return line.SetCountryCode(cfg.ModemCountryCode) })
 		}
-		if cfg.ModemSilenceEnabled && cfg.ModemSilenceMode >= 0 {
-			interval := 0
-			if cfg.ModemSilenceDetection {
-				interval = cfg.ModemSilenceInterval
-			}
-			add(func() error { return line.SetSilenceDetection(cfg.ModemSilenceMode, interval) })
-		}
-		if cfg.ModemVoiceRxGain >= 0 {
-			add(func() error { return line.SetRxGain(cfg.ModemVoiceRxGain) })
-		}
-		if cfg.ModemVoiceTxGain >= 0 {
-			add(func() error { return line.SetTxGain(cfg.ModemVoiceTxGain) })
-		}
-		if cfg.ModemVoiceDTMFDuration >= 0 {
-			add(func() error { return line.SetDTMFDuration(cfg.ModemVoiceDTMFDuration) })
-		}
+		add(line.SetVoiceMode)
+		add(func() error { return line.SetCallerID(cfg.ModemCallerID) })
+		steps = append(steps, voiceSteps(cfg, line)...)
 	case lineGSM:
 		line := at.NewATGsm(m)
 		commands = line
@@ -410,6 +395,42 @@ func setupModem(cfg *config.Data, m modem.Modem) error {
 		}
 	}
 	return nil
+}
+
+// voiceSteps lists the enabled voice mode settings of a fixed line modem. They
+// are sent at startup and again before each call.
+func voiceSteps(cfg *config.Data, line at.ATFixedLine) []func() error {
+	var steps []func() error
+	add := func(step func() error) { steps = append(steps, step) }
+	if cfg.ModemSilenceEnabled && cfg.ModemSilenceMode >= 0 {
+		interval := 0
+		if cfg.ModemSilenceDetection {
+			interval = cfg.ModemSilenceInterval
+		}
+		add(func() error { return line.SetSilenceDetection(cfg.ModemSilenceMode, interval) })
+	}
+	if cfg.ModemVoiceDTMFDuration >= 0 {
+		add(func() error { return line.SetDTMFDuration(cfg.ModemVoiceDTMFDuration) })
+	}
+	if cfg.ModemVoiceRxGain >= 0 {
+		add(func() error { return line.SetRxGain(cfg.ModemVoiceRxGain) })
+	}
+	if cfg.ModemVoiceTxGain >= 0 {
+		add(func() error { return line.SetTxGain(cfg.ModemVoiceTxGain) })
+	}
+	if cfg.ModemVoiceCodec >= 0 {
+		add(func() error { return line.SetVoiceCodec(cfg.ModemVoiceCodec, cfg.ModemVoiceSampleRate) })
+	}
+	return steps
+}
+
+// runSteps runs every step, even after one fails, and returns all the errors.
+func runSteps(steps []func() error) error {
+	var errs []error
+	for _, step := range steps {
+		errs = append(errs, step())
+	}
+	return errors.Join(errs...)
 }
 
 // unlockSIM enters the PIN only when the SIM asks for it, since wrong attempts

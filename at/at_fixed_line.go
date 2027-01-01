@@ -93,8 +93,9 @@ func (f *fixedLine) SupportedVoiceCodecs() (string, error) {
 }
 
 // SetVoiceCodec sends AT+VSM; codec is the modem compression method number.
+// The two trailing zeros turn silence compression and expansion off.
 func (f *fixedLine) SetVoiceCodec(codec, sampleRate int) error {
-	return f.voiceSetting(fmt.Sprintf("AT+VSM=%d,%d", codec, sampleRate), "AT+VSM=?")
+	return f.voiceSetting(fmt.Sprintf("AT+VSM=%d,%d,0,0", codec, sampleRate), "AT+VSM=?")
 }
 
 // SetCallerID sends AT+VCID.

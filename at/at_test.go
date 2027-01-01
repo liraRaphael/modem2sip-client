@@ -52,7 +52,7 @@ func TestCommands(t *testing.T) {
 		{func() error { return fixed.SetEcho(false) }, "ATE0"},
 		{func() error { return fixed.Dial(" 123 ") }, "ATD123"},
 		{fixed.Hangup, "ATH"},
-		{func() error { return fixed.SetVoiceCodec(1, 8000) }, "AT+VSM=1,8000"},
+		{func() error { return fixed.SetVoiceCodec(1, 8000) }, "AT+VSM=1,8000,0,0"},
 		{func() error { return gsm.Dial("+5511999") }, "ATD+5511999;"},
 		{gsm.Hangup, "AT+CHUP"},
 		{func() error { return gsm.EnterPIN("1234") }, `AT+CPIN="1234"`},

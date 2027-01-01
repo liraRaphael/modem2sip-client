@@ -253,7 +253,7 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 	}()
 
 	started := time.Now()
-	err := s.line.SelectLine(at.LineOn)
+	err := s.offHook()
 	if err == nil {
 		err = s.line.DialContext(dialCtx, number)
 	}
@@ -302,9 +302,20 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 	s.talk(ctx, call, media)
 }
 
+// offHook configures the voice mode and takes the line. A setting the modem
+// refuses is logged and the call goes on.
+func (s *session) offHook() error {
+	if s.config.VoiceSetup != nil {
+		if err := s.config.VoiceSetup(s.line); err != nil {
+			s.log.Warn("voice setup failed", zap.Error(err), zap.String("entity", "modem"))
+		}
+	}
+	return s.line.SelectLine(at.LineOn)
+}
+
 // answer picks up the ringing line and starts the audio.
 func (s *session) answer(ctx context.Context, call sip.Call) (*audio, error) {
-	if err := s.line.SelectLine(at.LineOn); err != nil {
+	if err := s.offHook(); err != nil {
 		return nil, err
 	}
 	media, err := s.startAudio(ctx, call)

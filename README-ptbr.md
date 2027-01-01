@@ -81,7 +81,9 @@ Variáveis `string` com valores fixos (por exemplo `LOG_LEVEL`) não diferenciam
 
 ### Preparação do modem
 
-Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESET=true`), `ATE0` (eco desligado), comandos de preparação da linha (para `fxo`, também `AT+GCI`, `AT+VSD`, `AT+VGR`, `AT+VGT` e `AT+VTD`, cada um quando habilitado na tabela abaixo), `ATS0` (atendimento automático) e depois `MODEM_INIT_COMMANDS`.
+Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESET=true`), `ATE0` (eco desligado), comandos de preparação da linha (para `fxo`: `AT+GCI`, `AT+FCLASS=8`, `AT+VCID`, `AT+VSD`, `AT+VTD`, `AT+VGR`, `AT+VGT` e `AT+VSM`, cada um quando habilitado na tabela abaixo), `ATS0` (atendimento automático) e depois `MODEM_INIT_COMMANDS`.
+
+Em `fxo`, os ajustes de voz (`AT+VSD`, `AT+VTD`, `AT+VGR`, `AT+VGT` e `AT+VSM`) são enviados de novo antes de cada chamada tomar a linha. Se o modem recusar um deles nesse momento, o erro vai para o log e a chamada continua.
 
 | Variável | Tipo | Padrão | Valores aceitos | Para quê |
 |---|---|---|---|---|
@@ -89,12 +91,12 @@ Comandos enviados ao modem ao iniciar, nesta ordem: `ATZ` (reset, se `MODEM_RESE
 | `MODEM_RESET` | `bool` | `true` | `true`, `false` | Envia `ATZ` antes da preparação. Atenção: o `ATZ` também religa o eco, por isso o eco é desligado depois do reset. |
 | `MODEM_CALLER_ID` | `bool` | `true` | `true`, `false` | Liga o identificador de chamadas: `AT+VCID=1` em `fxo`, `AT+CLIP=1` em `gsm`. |
 | `MODEM_AUTO_ANSWER_RINGS` | `int` | `0` | `-1` a `255` (toques) | Número de toques antes de o modem atender sozinho (`ATS0`). `0` envia `ATS0=0` (atendimento automático desligado, o modo normal deste programa). `-1` não envia o comando e mantém a configuração própria do modem. |
-| `MODEM_VOICE_CODEC` | `int` | `1` | `-1` a `255` | Codec do modo voz (`AT+VSM=codec,taxa`). No CX93010, `1` é PCM de 8 bits sem sinal. `-1` não envia o comando e mantém o codec atual do modem. |
+| `MODEM_VOICE_CODEC` | `int` | `1` | `-1` a `255` | Codec do modo voz (`AT+VSM=codec,taxa,0,0`, sem compressão de silêncio). No CX93010, `1` é PCM de 8 bits sem sinal. `-1` não envia o comando e mantém o codec atual do modem. |
 | `MODEM_VOICE_SAMPLE_RATE` | `int` | `8000` | somente `8000` | Taxa de amostragem do modo voz, em Hz. O programa só suporta 8000 Hz. |
 | `MODEM_PIN` | `string` | vazia | 4 dígitos, normalmente | PIN do chip SIM. Usado só com `MODEM_LINE_TYPE=gsm`, e apenas se o SIM pedir (PIN errado pode bloquear o chip). Oculto nos logs. |
 | `MODEM_INIT_COMMANDS` | `string` | vazia | Comandos AT separados por `\|`, como `AT+VRN=0\|AT+VRX=...` | Comandos AT extras enviados depois da preparação, em ordem. Itens vazios são ignorados. Oculto nos logs, pois podem conter dados sensíveis. |
 | `MODEM_RECONNECT_DELAY` | `duration` | `5s` | `100ms` a `10m` | Tempo de espera antes de reabrir a porta serial após uma falha. Enquanto a porta está fechada, a API devolve `503`. |
-| `MODEM_COUNTRY_CODE` | `string` | `AE` | dois dígitos hexadecimais, ou vazio | País enviado com `AT+GCI` após a configuração. Vazio não envia o comando. |
+| `MODEM_COUNTRY_CODE` | `string` | `AE` | dois dígitos hexadecimais, ou vazio | País enviado com `AT+GCI`, antes do modo voz. Vazio não envia o comando. |
 | `MODEM_SILENCE_ENABLED` | `bool` | `false` | `true`, `false` | Declara a intenção de usar o `AT+VSD`. `false` nunca o envia, independentemente dos outros `MODEM_SILENCE_*`. |
 | `MODEM_SILENCE_MODE` | `int` | `128` | `-1` a `255` | Sensibilidade (`sds`) do `AT+VSD=sds,sdi`: ruído da linha tratado como silêncio. `-1` não envia o comando. |
 | `MODEM_SILENCE_DETECTION` | `bool` | `false` | `true`, `false` | `false` envia `sdi=0`, desligando a detecção de silêncio longo do modem. `true` envia `MODEM_SILENCE_INTERVAL`. Junto com `MODEM_SILENCE_ENABLED=true`, é necessária para `CALL_SILENCE_HANGUP` funcionar. |
@@ -296,7 +298,7 @@ Só há uma chamada por vez: uma segunda chamada do Asterisk recebe `486`. Se a 
 
 ### Áudio
 
-O modem trabalha em PCM de 8 bits sem sinal a 8 kHz (`AT+VSM=1,8000`), que o programa converte para 16 bits. Por padrão usa `AT+VTR` (os dois sentidos juntos). O `AT+VTR` do CX930xx não cancela eco; isso é feito pelo programa. Com `CALL_DUPLEX=half`, ele alterna entre ouvir e falar conforme o volume vindo do Asterisk, sem permitir interrupção.
+O modem trabalha em PCM de 8 bits sem sinal a 8 kHz (`AT+VSM=1,8000,0,0`), que o programa converte para 16 bits. Por padrão usa `AT+VTR` (os dois sentidos juntos). O `AT+VTR` do CX930xx não cancela eco; isso é feito pelo programa. Com `CALL_DUPLEX=half`, ele alterna entre ouvir e falar conforme o volume vindo do Asterisk, sem permitir interrupção.
 
 As teclas da linha chegam como códigos `<DLE>` e seguem por RTP (ou SIP INFO). As teclas do Asterisk são geradas como tons dentro do áudio, para não interromper o fluxo de voz.
 

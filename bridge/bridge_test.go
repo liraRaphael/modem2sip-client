@@ -18,6 +18,7 @@ import (
 
 	"go.uber.org/zap/zaptest"
 
+	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
 	"github.com/liraRaphael/modem2sip-client/sip"
@@ -259,6 +260,20 @@ func TestCallFromLine(t *testing.T) {
 	p.say("\x10b") // the line hangs up
 	<-s.call.done
 	eventually(t, "line released", released(p))
+}
+
+// TestVoiceSetupBeforeLine verifies that the voice settings are sent, in voice
+// class, before the call takes the line.
+func TestVoiceSetupBeforeLine(t *testing.T) {
+	p, s, b := setup(t, false)
+	b.config.VoiceSetup = func(line at.ATFixedLine) error { return line.SetTxGain(128) }
+	s.incoming <- newCall("4002")
+	eventually(t, "audio on the line", func() bool { _, played := p.state(); return played > 0 })
+	commands, _ := p.state()
+	want := []string{"AT+FCLASS=8", "AT+VGT=128", "AT+VLS=1", "ATD4002"}
+	if len(commands) < len(want) || !slices.Equal(commands[:len(want)], want) {
+		t.Errorf("sent %q, expected to start with %q", commands, want)
+	}
 }
 
 // TestCallToLine verifies a call from Asterisk to the line in full and half duplex.

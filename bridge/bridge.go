@@ -51,6 +51,11 @@ type Config struct {
 	// RingTimeout without a RING means the caller gave up.
 	RingTimeout time.Duration
 
+	// VoiceSetup configures the voice mode of the modem before each call takes
+	// the line, as a modem may lose these settings after ATZ, a country change or
+	// the previous call. Nil sends nothing.
+	VoiceSetup func(at.ATFixedLine) error
+
 	// Format is the audio of the modem.
 	Format     filter.Format
 	HalfDuplex bool

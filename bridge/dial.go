@@ -15,7 +15,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/liraRaphael/modem2sip-client/at"
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
 	"github.com/liraRaphael/modem2sip-client/sip"
@@ -121,7 +120,7 @@ func allDigits(s string) bool {
 // lineDial answers the line, plays dial tone and calls the extension the
 // caller dials. A failed call gets the busy tone on the line.
 func (s *session) lineDial(ctx context.Context, id callerID) {
-	if err := s.line.SelectLine(at.LineOn); err != nil {
+	if err := s.offHook(); err != nil {
 		s.log.Warn("could not answer the line", zap.Error(err))
 		s.release()
 		return
