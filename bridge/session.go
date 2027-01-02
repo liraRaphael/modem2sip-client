@@ -235,9 +235,10 @@ func (s *session) toLine(ctx context.Context, call sip.Call) {
 
 // placeOnLine dials number on the line and joins it to the SIP call. An
 // unanswered SIP call is answered once the line is dialed. An answered one, as
-// with the IVR, hears the busy tone when the line cannot be dialed. It logs how
-// long selecting the line and dialing took, which shows a modem that does not
-// answer the dial command until its timeout.
+// with the IVR, hears the busy tone when the line cannot be dialed. The line is
+// taken, then DialDelay passes before the dial command. It logs how long taking
+// the line, waiting and dialing took, which shows a modem that does not answer
+// the dial command until its timeout.
 func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string, answered bool) {
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -254,6 +255,9 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 
 	started := time.Now()
 	err := s.offHook()
+	if err == nil {
+		err = s.waitDialDelay(dialCtx)
+	}
 	if err == nil {
 		err = s.line.DialContext(dialCtx, number)
 	}
@@ -311,6 +315,23 @@ func (s *session) offHook() error {
 		}
 	}
 	return s.line.SelectLine(at.LineOn)
+}
+
+// waitDialDelay waits DialDelay after the line is taken, so the caller hears the
+// line tone before the number is dialed. It returns at once when DialDelay is
+// zero, and fails when ctx ends first.
+func (s *session) waitDialDelay(ctx context.Context) error {
+	if s.config.DialDelay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(s.config.DialDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // answer picks up the ringing line and starts the audio.

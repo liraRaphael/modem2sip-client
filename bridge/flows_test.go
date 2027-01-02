@@ -130,6 +130,29 @@ func TestIVRDialsTheNumber(t *testing.T) {
 	eventually(t, "line released", released(p))
 }
 
+// TestDialDelayWaitsBeforeDialing verifies that the number is dialed only after DialDelay has passed since the line was taken.
+func TestDialDelayWaitsBeforeDialing(t *testing.T) {
+	cfg := flowConfig()
+	cfg.DialDelay = time.Second
+	p, s, _ := setupWith(t, cfg)
+	c := &keyCall{call: newCall("ivr"), keys: make(chan byte, 16)}
+	s.incoming <- c
+
+	eventually(t, "dial tone to Asterisk", func() bool { return c.audio() > 0 })
+	keysTo(c, "12#")
+	time.Sleep(500 * time.Millisecond)
+	if commands, _ := p.state(); slices.Contains(commands, "ATD12") {
+		t.Fatal("the number was dialed before DialDelay passed")
+	}
+	eventually(t, "the number dialed after the delay", func() bool {
+		commands, _ := p.state()
+		return slices.Contains(commands, "ATD12")
+	})
+
+	c.end()
+	eventually(t, "line released", released(p))
+}
+
 // TestIVROutOfRangeHearsBusy verifies that a number out of range is not dialed, and the call ends with the busy tone.
 func TestIVROutOfRangeHearsBusy(t *testing.T) {
 	p, s, _ := setupWith(t, flowConfig())

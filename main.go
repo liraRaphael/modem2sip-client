@@ -258,6 +258,7 @@ func bridgeConfig(cfg *config.Data) bridge.Config {
 		Extension:     cfg.CallExtension,
 		CallerIDWait:  cfg.CallCallerIDWait,
 		RingTimeout:   cfg.CallRingTimeout,
+		DialDelay:     cfg.CallDialDelay,
 		Format:        format,
 		HalfDuplex:    strings.EqualFold(cfg.CallDuplex, "half"),
 		HalfThreshold: cfg.CallHalfThreshold,

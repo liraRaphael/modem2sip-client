@@ -72,6 +72,7 @@ func (c *Data) Validate() error {
 	}
 	duration("CALL_CALLERID_WAIT", c.CallCallerIDWait, 0, 30*time.Second)
 	duration("CALL_RING_TIMEOUT", c.CallRingTimeout, 2*time.Second, time.Minute)
+	duration("CALL_DIAL_DELAY", c.CallDialDelay, 0, 30*time.Second)
 	oneOf("CALL_DUPLEX", c.CallDuplex, "full", "half")
 	number("CALL_HALF_THRESHOLD", c.CallHalfThreshold, 1, 32767)
 	duration("CALL_HALF_HANG", c.CallHalfHang, 100*time.Millisecond, 10*time.Second)
