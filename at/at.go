@@ -75,8 +75,8 @@ func (g *generic) Send(command string) (string, error) {
 }
 
 // sendContext is Send that canceling ctx aborts. It logs the command and its
-// response at debug level, with the data of ATD, ATA, AT+CPIN and AT+CMGS
-// redacted (see modem.Redact), and tracks the voice class the command leaves.
+// response at debug level, with the data of every command shown as is (ATD,
+// ATA, AT+CPIN and AT+CMGS included), and tracks the voice class the command leaves.
 func (g *generic) sendContext(ctx context.Context, command string) (string, error) {
 	if command == "" {
 		return "", errors.New("AT command cannot be empty")
@@ -92,8 +92,8 @@ func (g *generic) sendContext(ctx context.Context, command string) (string, erro
 	}
 	zap.L().Named("at").Debug("AT command completed",
 		zap.String("entity", "modem"),
-		zap.String("command", modem.Redact(command, command)),
-		zap.String("raw_response", modem.Redact(command, response)))
+		zap.String("command", command),
+		zap.String("raw_response", response))
 	// The final result code is the last line.
 	result := response[strings.LastIndex(response, "\n")+1:]
 	ok := result == "OK" || result == "VCON" || strings.HasPrefix(result, "CONNECT")

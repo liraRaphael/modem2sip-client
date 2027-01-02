@@ -259,7 +259,7 @@ Os logs usam [zap](https://github.com/uber-go/zap) e saem no erro padrão, em te
 - mensagens SIP completas e estatísticas de RTP;
 - estimativas do atraso de eco, pedidos HTTP e a configuração carregada.
 
-O áudio não é registrado byte a byte. Senha SIP, PIN, token, resposta de autenticação e chaves SRTP são ocultados, assim como os dados dos comandos `ATD`, `ATA`, `AT+CPIN` e `AT+CMGS` nos logs do modem (o número discado e as respostas a eles). Números de telefone e nomes de quem ligou **continuam aparecendo** nos logs do `bridge` e do SIP, como o destino de cada chamada.
+O áudio não é registrado byte a byte. Senha SIP, token, resposta de autenticação e chaves SRTP são ocultados. Os logs do modem mostram os dados de todos os comandos como são, inclusive os de `ATD`, `ATA`, `AT+CPIN` e `AT+CMGS` (o número discado, o PIN e as respostas a eles), então use `LOG_LEVEL=debug` só onde esses valores podem ser vistos. Números de telefone e nomes de quem ligou também aparecem nos logs do `bridge` e do SIP, como o destino de cada chamada.
 
 ## Desativar SIP ou HTTP
 

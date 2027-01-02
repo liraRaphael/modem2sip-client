@@ -259,7 +259,7 @@ Logs use [zap](https://github.com/uber-go/zap) and are written to standard error
 - complete SIP messages and RTP statistics;
 - echo delay estimates, HTTP requests and the loaded configuration.
 
-Audio is not logged byte by byte. The SIP password, PIN, API token, authentication response and SRTP keys are hidden, and so are the data of the `ATD`, `ATA`, `AT+CPIN` and `AT+CMGS` commands in the modem logs (the dialed number and the responses to them). Phone numbers and caller names **still appear** in the `bridge` and SIP logs, such as the destination of each call.
+Audio is not logged byte by byte. The SIP password, API token, authentication response and SRTP keys are hidden. The modem logs show the data of every command as it is, including `ATD`, `ATA`, `AT+CPIN` and `AT+CMGS` (the dialed number, the PIN and the responses to them), so use `LOG_LEVEL=debug` only where those values may be seen. Phone numbers and caller names also appear in the `bridge` and SIP logs, such as the destination of each call.
 
 ## Disabling SIP or HTTP
 

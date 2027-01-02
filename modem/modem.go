@@ -255,23 +255,11 @@ func (c *connection) write(b []byte) error {
 func (c *connection) send(command string, b []byte) error {
 	c.log.Debug("modem data sent",
 		zap.String("entity", "modem"),
-		zap.String("command", Redact(command, command)),
-		zap.String("raw_command", Redact(command, command)),
-		zap.String("raw_bytes", Redact(command, string(b))),
+		zap.String("command", command),
+		zap.String("raw_command", command),
+		zap.String("raw_bytes", string(b)),
 		zap.Int("bytes", len(b)))
 	return c.write(b)
-}
-
-// Redact hides the data of commands that carry secrets or phone numbers: ATD
-// and ATA dial and answer, and AT+CPIN and AT+CMGS carry a PIN and an SMS. Any
-// other data is returned as is.
-func Redact(command, data string) string {
-	upper := strings.ToUpper(command)
-	if strings.Contains(upper, "+CPIN=") || strings.Contains(upper, "+CMGS=") ||
-		strings.HasPrefix(upper, "ATD") || upper == "ATA" {
-		return "[redacted]"
-	}
-	return data
 }
 
 // acquire locks the command channel and clears late responses.
@@ -331,8 +319,8 @@ func (c *connection) setPending(p *pending) {
 
 // execute runs command and waits for its final result, writing data when the
 // modem prompts for it. It handles timeouts and cancellation through ctx. The
-// debug logs of the command and its response go through Redact, so ATD and ATA
-// do not show their numbers; ATD and ATA wait for CallTimeout, the others for
+// debug logs show the command and its response as they are, numbers included;
+// ATD and ATA wait for CallTimeout, the others for
 // CommandTimeout.
 func (c *connection) execute(ctx context.Context, command string, data []byte) (result, error) {
 	if err := c.acquire(); err != nil {
@@ -349,10 +337,10 @@ func (c *connection) execute(ctx context.Context, command string, data []byte) (
 	defer c.setPending(nil)
 
 	start := time.Now()
-	log := c.log.With(zap.String("command", Redact(command, command)))
+	log := c.log.With(zap.String("command", command))
 	// Only "\r": any extra character, such as "\n", can abort ATD and ATA.
 	if err := c.send(command, []byte(command+"\r")); err != nil {
-		return result{}, fmt.Errorf("write %q: %w", Redact(command, command), err)
+		return result{}, fmt.Errorf("write %q: %w", command, err)
 	}
 
 	timeout := c.options.CommandTimeout
@@ -373,8 +361,8 @@ func (c *connection) execute(ctx context.Context, command string, data []byte) (
 			log.Debug("prompt received")
 		case r := <-done:
 			log.Debug("modem response received",
-				zap.String("raw_response", Redact(command, r.text)),
-				zap.String("raw_result", Redact(command, r.raw)),
+				zap.String("raw_response", r.text),
+				zap.String("raw_result", r.raw),
 				zap.Bool("has_response", r.text != ""),
 				zap.Duration("duration", time.Since(start)))
 			if aborted {
@@ -444,8 +432,8 @@ func (c *connection) readLoop() {
 }
 
 // consume processes received bytes, either as voice data or as text; line
-// keeps the partial line between calls. Its debug log of the bytes goes through
-// Redact, so the response to ATD or ATA is not logged in full.
+// keeps the partial line between calls. Its debug log shows the bytes as they
+// are, so the response to ATD or ATA is logged in full.
 func (c *connection) consume(data []byte, line *[]byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -453,7 +441,7 @@ func (c *connection) consume(data []byte, line *[]byte) {
 	if c.voice == nil || !c.voice.receiving() {
 		c.log.Debug("modem data received",
 			zap.String("entity", "modem"),
-			zap.String("raw_data", Redact(c.command(), string(data))),
+			zap.String("raw_data", string(data)),
 			zap.Int("bytes", len(data)))
 	}
 
@@ -535,7 +523,7 @@ func (c *connection) handleLine(line string) {
 	c.log.Debug("modem line parsed",
 		zap.String("entity", "modem"),
 		zap.String("event_type", string(eventType)),
-		zap.String("raw_line", Redact(c.command(), line)),
+		zap.String("raw_line", line),
 		zap.Bool("waiting", waiting),
 		zap.Bool("final", final))
 
@@ -570,14 +558,6 @@ func (c *connection) handleLine(line string) {
 		c.voice, p.start = p.start, nil
 		c.voice.skipLF = true
 	}
-}
-
-// command is the one waiting, if any. It must be called with mu held.
-func (c *connection) command() string {
-	if c.pending == nil {
-		return ""
-	}
-	return c.pending.command
 }
 
 // classifyEvent returns the event type of a modem line.
