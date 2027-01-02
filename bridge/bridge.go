@@ -50,8 +50,8 @@ type Config struct {
 	CallerIDWait time.Duration
 	// RingTimeout without a RING means the caller gave up.
 	RingTimeout time.Duration
-	// DialDelay waits after the line is taken, before the number received is
-	// dialed, so the caller hears the line tone first. Zero dials at once.
+	// DialDelay waits after the number is dialed, before the voice settings and the
+	// line are taken. Zero takes the line at once.
 	DialDelay time.Duration
 
 	// VoiceSetup configures the voice mode of the modem before each call takes

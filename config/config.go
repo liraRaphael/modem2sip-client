@@ -82,7 +82,7 @@ type (
 		CallExtension       string        `env:"CALL_EXTENSION,s"`            // Asterisk extension for line calls
 		CallCallerIDWait    time.Duration `env:"CALL_CALLERID_WAIT,4s"`       // wait for the caller ID before dialing
 		CallRingTimeout     time.Duration `env:"CALL_RING_TIMEOUT,7s"`        // without RING: the caller gave up
-		CallDialDelay       time.Duration `env:"CALL_DIAL_DELAY,0s"`          // wait after taking the line, before dialing the number received
+		CallDialDelay       time.Duration `env:"CALL_DIAL_DELAY,0s"`          // wait after dialing, before the voice settings and the line are taken
 		CallDuplex          string        `env:"CALL_DUPLEX,full"`            // full (AT+VTR) or half (AT+VRX/VTX)
 		CallHalfThreshold   float64       `env:"CALL_HALF_THRESHOLD,500"`     // RMS that switches to transmit
 		CallHalfHang        time.Duration `env:"CALL_HALF_HANG,600ms"`        // silence that switches back

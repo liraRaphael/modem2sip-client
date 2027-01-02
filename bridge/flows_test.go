@@ -122,7 +122,7 @@ func TestIVRDialsTheNumber(t *testing.T) {
 	keysTo(c, "12#")
 	eventually(t, "the number dialed on the line", func() bool {
 		commands, _ := p.state()
-		return slices.Contains(commands, "ATD12")
+		return slices.Contains(commands, "ATD12;")
 	})
 	eventually(t, "audio on the line", func() bool { _, played := p.state(); return played > 800 })
 
@@ -130,7 +130,8 @@ func TestIVRDialsTheNumber(t *testing.T) {
 	eventually(t, "line released", released(p))
 }
 
-// TestDialDelayWaitsBeforeDialing verifies that the number is dialed only after DialDelay has passed since the line was taken.
+// TestDialDelayWaitsBeforeDialing verifies that the number is dialed in command
+// mode at once, and that the line is taken only after DialDelay has passed.
 func TestDialDelayWaitsBeforeDialing(t *testing.T) {
 	cfg := flowConfig()
 	cfg.DialDelay = time.Second
@@ -140,13 +141,17 @@ func TestDialDelayWaitsBeforeDialing(t *testing.T) {
 
 	eventually(t, "dial tone to Asterisk", func() bool { return c.audio() > 0 })
 	keysTo(c, "12#")
-	time.Sleep(500 * time.Millisecond)
-	if commands, _ := p.state(); slices.Contains(commands, "ATD12") {
-		t.Fatal("the number was dialed before DialDelay passed")
-	}
-	eventually(t, "the number dialed after the delay", func() bool {
+	eventually(t, "the number dialed", func() bool {
 		commands, _ := p.state()
-		return slices.Contains(commands, "ATD12")
+		return slices.Contains(commands, "ATD12;")
+	})
+	time.Sleep(500 * time.Millisecond)
+	if commands, _ := p.state(); slices.Contains(commands, "AT+VLS=1") {
+		t.Fatal("the line was taken before DialDelay passed")
+	}
+	eventually(t, "the line taken after the delay", func() bool {
+		commands, _ := p.state()
+		return slices.Contains(commands, "AT+VLS=1")
 	})
 
 	c.end()

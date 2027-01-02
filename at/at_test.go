@@ -156,6 +156,25 @@ func TestInvalidInput(t *testing.T) {
 	}
 }
 
+// TestDialCommandBeforeVoice verifies that the number is dialed in data class with
+// ";", and that voice class and the line come only afterwards, as pstnxsip does.
+func TestDialCommandBeforeVoice(t *testing.T) {
+	m := &answerModem{answers: map[string]string{
+		"AT+FCLASS=0": "OK", "ATD123;": "OK", "AT+FCLASS=8": "OK", "AT+VLS=1": "OK",
+	}}
+	line := NewATFixedLine(m)
+	if err := line.DialCommand(context.Background(), "123"); err != nil {
+		t.Fatalf("DialCommand() error = %v", err)
+	}
+	if err := line.SelectLine(LineOn); err != nil {
+		t.Fatalf("SelectLine() error = %v", err)
+	}
+	want := []string{"AT+FCLASS=0", "ATD123;", "AT+FCLASS=8", "AT+VLS=1"}
+	if !slices.Equal(m.sent, want) {
+		t.Errorf("sent %q, want %q", m.sent, want)
+	}
+}
+
 // TestVoiceClassFollowsModeChanges verifies that voice class is set again before a
 // voice command or a dial once any command changed the modem class.
 func TestVoiceClassFollowsModeChanges(t *testing.T) {

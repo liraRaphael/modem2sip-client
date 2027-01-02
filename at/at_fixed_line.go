@@ -23,6 +23,10 @@ type ATFixedLine interface {
 	// SetVoiceMode puts the modem in voice class.
 	SetVoiceMode() error
 
+	// DialCommand dials number in data class with ATD and ";", so the modem returns
+	// to command mode after dialing. The voice settings and AT+VLS come afterwards.
+	DialCommand(ctx context.Context, number string) error
+
 	// SupportedVoiceCodecs returns the compression methods the modem offers.
 	SupportedVoiceCodecs() (string, error)
 
@@ -71,6 +75,16 @@ func (f *fixedLine) DialContext(ctx context.Context, number string) error {
 		return err
 	}
 	return f.generic.DialContext(ctx, number)
+}
+
+// DialCommand sets data class (AT+FCLASS=0) and sends ATD with number and ";",
+// as the pstnxsip project does. The modem goes off hook, dials, and stays in
+// command mode until voice class is set. It takes the line only after that.
+func (f *fixedLine) DialCommand(ctx context.Context, number string) error {
+	if err := f.setting("AT+FCLASS=0", "AT+FCLASS=?"); err != nil {
+		return err
+	}
+	return f.dial(ctx, number, ";")
 }
 
 // Answer sends ATA in voice class.

@@ -270,7 +270,7 @@ func TestVoiceSetupBeforeLine(t *testing.T) {
 	s.incoming <- newCall("4002")
 	eventually(t, "audio on the line", func() bool { _, played := p.state(); return played > 0 })
 	commands, _ := p.state()
-	want := []string{"AT+FCLASS=8", "AT+VGT=128", "AT+VLS=1", "ATD4002"}
+	want := []string{"AT+FCLASS=0", "ATD4002;", "AT+FCLASS=8", "AT+VGT=128", "AT+VLS=1"}
 	if len(commands) < len(want) || !slices.Equal(commands[:len(want)], want) {
 		t.Errorf("sent %q, expected to start with %q", commands, want)
 	}
@@ -285,12 +285,9 @@ func TestCallToLine(t *testing.T) {
 			s.incoming <- c
 			eventually(t, "audio on the line", func() bool { _, played := p.state(); return played > 800 })
 			commands, _ := p.state()
-			// The modem is put in voice class first, when it is not known to be in it.
-			first := 0
-			if len(commands) > 0 && commands[0] == "AT+FCLASS=8" {
-				first = 1
-			}
-			if len(commands) < first+3 || commands[first] != "AT+VLS=1" || commands[first+1] != "ATD4002" || !c.answered {
+			// The number is dialed in data class first; voice class and the line come after.
+			want := []string{"AT+FCLASS=0", "ATD4002;", "AT+FCLASS=8", "AT+VLS=1"}
+			if len(commands) < len(want) || !slices.Equal(commands[:len(want)], want) || !c.answered {
 				t.Errorf("sent %q, answered %v", commands, c.answered)
 			}
 			if !half {

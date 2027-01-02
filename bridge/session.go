@@ -235,10 +235,11 @@ func (s *session) toLine(ctx context.Context, call sip.Call) {
 
 // placeOnLine dials number on the line and joins it to the SIP call. An
 // unanswered SIP call is answered once the line is dialed. An answered one, as
-// with the IVR, hears the busy tone when the line cannot be dialed. The line is
-// taken, then DialDelay passes before the dial command. It logs how long taking
-// the line, waiting and dialing took, which shows a modem that does not answer
-// the dial command until its timeout.
+// with the IVR, hears the busy tone when the line cannot be dialed. As in the
+// pstnxsip project, the number is dialed in command mode first; then DialDelay
+// passes, and the voice settings and the line are taken. It logs how long
+// dialing, waiting and taking the line took, which shows a modem that does not
+// answer the dial command until its timeout.
 func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string, answered bool) {
 	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -254,12 +255,13 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 	}()
 
 	started := time.Now()
-	err := s.offHook()
+	err := s.line.DialCommand(dialCtx, number)
 	if err == nil {
 		err = s.waitDialDelay(dialCtx)
 	}
 	if err == nil {
-		err = s.line.DialContext(dialCtx, number)
+		s.configureVoice()
+		err = s.line.SelectLine(at.LineOn)
 	}
 	s.log.Info("line dial returned",
 		zap.String("entity", "line_call"),
@@ -309,17 +311,23 @@ func (s *session) placeOnLine(ctx context.Context, call sip.Call, number string,
 // offHook configures the voice mode and takes the line. A setting the modem
 // refuses is logged and the call goes on.
 func (s *session) offHook() error {
+	s.configureVoice()
+	return s.line.SelectLine(at.LineOn)
+}
+
+// configureVoice sends the voice settings of the modem, when VoiceSetup is set.
+// A setting the modem refuses is logged and the call goes on.
+func (s *session) configureVoice() {
 	if s.config.VoiceSetup != nil {
 		if err := s.config.VoiceSetup(s.line); err != nil {
 			s.log.Warn("voice setup failed", zap.Error(err), zap.String("entity", "modem"))
 		}
 	}
-	return s.line.SelectLine(at.LineOn)
 }
 
-// waitDialDelay waits DialDelay after the line is taken, so the caller hears the
-// line tone before the number is dialed. It returns at once when DialDelay is
-// zero, and fails when ctx ends first.
+// waitDialDelay waits DialDelay after the number is dialed, before the voice
+// settings and the line. It returns at once when DialDelay is zero, and fails
+// when ctx ends first.
 func (s *session) waitDialDelay(ctx context.Context) error {
 	if s.config.DialDelay <= 0 {
 		return nil
