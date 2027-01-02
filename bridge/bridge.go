@@ -42,6 +42,9 @@ const (
 // flashSettle is the wait after a transfer before hanging up.
 const flashSettle = time.Second
 
+// heartbeatEvery is how often the event loop logs that it is alive.
+const heartbeatEvery = 30 * time.Second
+
 // Config sets how calls are handled.
 type Config struct {
 	GSM       bool
@@ -68,7 +71,13 @@ type Config struct {
 	HalfHang      time.Duration
 
 	SilenceHangup bool
-	EarlyMedia    bool
+	// IgnoreBusy keeps the call going on <DLE>b reports. The zero value hangs up.
+	IgnoreBusy bool
+	// BusyConfirms is how many busy reports within BusyWindow end the call. Zero
+	// or one ends it at the first report.
+	BusyConfirms int
+	BusyWindow   time.Duration
+	EarlyMedia   bool
 	DTMFDuration  time.Duration
 	DTMFLevel     float64
 
@@ -234,14 +243,31 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 	// Runs before stop, so that a waiting raw command finds no modem.
 	defer b.setModem(nil)
 
+	// The heartbeat shows the loop is alive while the line is silent, so a
+	// missing RING can be told from a loop that stopped.
+	heartbeat := time.NewTicker(heartbeatEvery)
+	defer heartbeat.Stop()
+	seen := 0 // events handled since the last heartbeat
+	b.log.Info("event loop started", zap.String("entity", "modem"))
+
 	for {
 		select {
 		case <-ctx.Done():
+			b.log.Info("event loop stopped", zap.String("entity", "modem"), zap.String("reason", "context canceled"))
 			return nil
+		case <-heartbeat.C:
+			b.log.Debug("event loop alive",
+				zap.String("entity", "modem"),
+				zap.Int("events_since_last", seen),
+				zap.Bool("call_in_progress", done != nil),
+				zap.Bool("sip_enabled", b.sip != nil))
+			seen = 0
 		case event, open := <-m.Events():
 			if !open {
+				b.log.Warn("modem events channel closed; event loop stopping", zap.String("entity", "modem"))
 				return errLost
 			}
+			seen++
 			b.log.Debug("modem event received",
 				zap.String("entity", "modem"),
 				zap.String("event_type", string(event.Type)),
@@ -252,8 +278,13 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			}
 			switch {
 			case b.sip == nil:
-				// Nothing to bridge: the events above are all there is to do.
+				if event.Type == modem.EventRinging {
+					b.log.Info("RING not bridged: SIP is disabled", zap.String("entity", "modem"))
+				}
 			case done != nil:
+				if event.Type == modem.EventRinging {
+					b.log.Info("RING forwarded to the call in progress", zap.String("entity", "modem"))
+				}
 				select {
 				case events <- event:
 				default:
@@ -264,6 +295,7 @@ func (b *Bridge) Serve(ctx context.Context, m modem.Modem) error {
 			case event.Type == modem.EventRinging && b.config.GSM:
 				b.log.Warn("GSM calls are not bridged: their audio is not supported")
 			case event.Type == modem.EventRinging:
+				b.log.Info("RING starts a call from the line", zap.String("entity", "modem"))
 				start(func(ctx context.Context, s *session) { s.fromLine(ctx) })
 			}
 		case call := <-b.incoming():

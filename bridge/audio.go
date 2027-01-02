@@ -42,6 +42,29 @@ type audio struct {
 	underrun chan struct{} // the modem ran out of audio to send
 	rec      *recorder     // nil when the call is not recorded
 	closeRec sync.Once
+	busy     busyCounter // the <DLE>b reports of the line
+}
+
+// busyCounter counts the busy reports of the line that fall inside a window, so
+// that one false report does not end a call.
+type busyCounter struct {
+	mu    sync.Mutex
+	times []time.Time
+}
+
+// hit records a busy report at now and returns how many reports are inside the
+// window ending at now. Reports older than window are forgotten.
+func (b *busyCounter) hit(now time.Time, window time.Duration) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	kept := b.times[:0]
+	for _, t := range b.times {
+		if now.Sub(t) <= window {
+			kept = append(kept, t)
+		}
+	}
+	b.times = append(kept, now)
+	return len(b.times)
 }
 
 // writerFunc adapts a function to io.Writer.
@@ -214,13 +237,41 @@ func (a *audio) voiceEvent(event modem.VoiceEvent) {
 		case a.underrun <- struct{}{}:
 		default: // one resend is already pending
 		}
-	case modem.VoiceBusy, modem.VoiceDialTone, modem.VoiceLoopBreak:
+	case modem.VoiceBusy:
+		a.busyReport()
+	case modem.VoiceDialTone, modem.VoiceLoopBreak:
 		a.end(string(event.Type))
 	case modem.VoiceSilence:
 		if a.s.config.SilenceHangup {
 			a.end(string(event.Type))
 		}
 	}
+}
+
+// busyReport handles one <DLE>b from the modem. The call ends only when enough
+// reports arrive within the window, or never when the busy hangup is ignored.
+// Each report is logged, so a false one can be told from a real busy line.
+func (a *audio) busyReport() {
+	cfg := a.s.config
+	if cfg.IgnoreBusy {
+		a.s.log.Info("busy report ignored",
+			zap.String("entity", "modem"),
+			zap.String("reason", "CALL_BUSY_HANGUP=false"),
+			zap.String("number", a.call.Number()))
+		return
+	}
+	need := max(cfg.BusyConfirms, 1)
+	count := a.busy.hit(time.Now(), cfg.BusyWindow)
+	if count < need {
+		a.s.log.Info("busy report not confirmed yet",
+			zap.String("entity", "modem"),
+			zap.Int("reports", count),
+			zap.Int("needed", need),
+			zap.Duration("window", cfg.BusyWindow),
+			zap.String("number", a.call.Number()))
+		return
+	}
+	a.end(string(modem.VoiceBusy))
 }
 
 // sendKeys runs apart, as sending a key takes as long as the tone.

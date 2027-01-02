@@ -89,6 +89,8 @@ func (c *Data) Validate() error {
 	number("CALL_BUSY_TONE_ON_BEATS", c.CallBusyToneOnBeats, 0.0625, 16)
 	number("CALL_BUSY_TONE_OFF_BEATS", c.CallBusyToneOffBeats, 0, 16)
 	duration("CALL_BUSY_TONE_DURATION", c.CallBusyToneDuration, 0, time.Minute)
+	number("CALL_BUSY_CONFIRMS", float64(c.CallBusyConfirms), 1, 10)
+	duration("CALL_BUSY_WINDOW", c.CallBusyWindow, 500*time.Millisecond, time.Minute)
 
 	number("CALL_IVR_MIN_NUMBER", float64(c.CallIVRMinNumber), 0, math.MaxInt32)
 	number("CALL_IVR_MAX_NUMBER", float64(c.CallIVRMaxNumber), float64(c.CallIVRMinNumber), math.MaxInt32)

@@ -117,6 +117,9 @@ Em `fxo`, os ajustes de voz (`AT+VSD`, `AT+VTD`, `AT+VGR`, `AT+VGT` e `AT+VSM`) 
 | `CALL_HALF_THRESHOLD` | `float64` | `500` | `1` a `32767` (RMS) | Só no modo half. Nível de volume acima do qual o programa passa a transmitir para a linha em vez de ouvir. |
 | `CALL_HALF_HANG` | `duration` | `600ms` | `100ms` a `10s` | Só no modo half. Tempo de silêncio após o qual o programa volta a ouvir. |
 | `CALL_SILENCE_HANGUP` | `bool` | `false` | `true`, `false` | Desliga quando o modem avisa silêncio prolongado (códigos `<DLE>` de silêncio). |
+| `CALL_BUSY_HANGUP` | `bool` | `true` | `true`, `false` | Desliga quando o modem avisa linha ocupada (`<DLE>b`). `false` ignora esses avisos; a chamada então termina só pelo outro lado ou pela SIP. |
+| `CALL_BUSY_CONFIRMS` | `int` | `2` | `1` a `10` | Quantos avisos de ocupado dentro de `CALL_BUSY_WINDOW` desligam a chamada. `1` desliga já no primeiro. Cada aviso é registrado no log, para distinguir um falso. |
+| `CALL_BUSY_WINDOW` | `duration` | `3s` | `500ms` a `1m` | Janela em que os avisos de ocupado são contados. Avisos mais antigos são esquecidos. |
 | `CALL_EARLY_MEDIA` | `bool` | `false` | `true`, `false` | Atende a linha quando o Asterisk envia `183` (mídia antecipada), antes de a chamada ser atendida. A ligação pode começar a ser cobrada antes. |
 | `CALL_TRANSFER_ENABLED` | `bool` | `false` | `true`, `false` | Aceita `REFER` (transferência). A transferência é feita como flash de gancho seguido do número discado na linha. Útil atrás de um PABX. |
 | `CALL_DTMF_LEVEL` | `float64` | `6000` | `100` a `16000` | Amplitude de cada tom DTMF enviado para a linha (teclas pressionadas do lado do Asterisk). |
@@ -258,6 +261,9 @@ Os logs usam [zap](https://github.com/uber-go/zap) e saem no erro padrão, em te
 - códigos `<DLE>` e estatísticas do fluxo de voz, incluindo o nível mínimo, máximo e médio do áudio vindo da linha (`rx_min`, `rx_max`, `rx_mean`);
 - linhas `audio level` a cada 5 segundos, com o RMS e o pico de cada sentido antes e depois dos seus filtros (`line_raw`, `line_filtered`, `remote_raw`, `remote_filtered`);
 - mensagens SIP completas e estatísticas de RTP;
+- `RING line received` (info) para cada toque que o modem avisa, com a indicação de haver comando aguardando e de modo voz ligado; `event loop started`, `event loop alive` (debug, a cada 30 s) e `event loop stopped`, para distinguir linha muda de um loop parado;
+- `voice mode entered` e `modem back to command mode` (info), as mudanças de estado que decidem se o texto do modem é lido;
+- `line text arrived during voice mode and was not read as an event` (warn) quando `RING`, `NO CARRIER` ou `BUSY` chega com o modem em modo voz, onde o texto é lido como áudio.
 - estimativas do atraso de eco, pedidos HTTP e a configuração carregada.
 
 O áudio não é registrado byte a byte. Senha SIP, token, resposta de autenticação e chaves SRTP são ocultados. Os logs do modem mostram os dados de todos os comandos como são, inclusive os de `ATD`, `ATA`, `AT+CPIN` e `AT+CMGS` (o número discado, o PIN e as respostas a eles), então use `LOG_LEVEL=debug` só onde esses valores podem ser vistos. Números de telefone e nomes de quem ligou também aparecem nos logs do `bridge` e do SIP, como o destino de cada chamada.
@@ -321,6 +327,7 @@ As teclas da linha chegam como códigos `<DLE>` e seguem por RTP (ou SIP INFO). 
 - A discagem pela linha exige full duplex (`CALL_DUPLEX=full`). Enquanto o Asterisk toca o ramal, quem ligou ouve silêncio, pois ainda não há tom de chamada (ringback).
 - `CALL_ANSWER_AFTER_RINGS` não percebe quando outro telefone atende. Ele só nota quando os toques param, dentro de `CALL_RING_TIMEOUT`.
 - `CALL_SILENCE_HANGUP` só funciona com `MODEM_SILENCE_ENABLED=true` e `MODEM_SILENCE_DETECTION=true`.
+- `CALL_BUSY_HANGUP` atua no aviso de ocupado da linha durante a chamada (`<DLE>b`), que pode ser um alarme falso. Com `CALL_BUSY_CONFIRMS=2`, a chamada termina só quando dois avisos chegam dentro de `CALL_BUSY_WINDOW`; um aviso isolado aparece no log como `busy report not confirmed yet`.
 
 ## Testes
 

@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liraRaphael/modem2sip-client/config"
+	"github.com/liraRaphael/modem2sip-client/observability"
 	"go.bug.st/serial"
 	"go.uber.org/zap"
 )
@@ -63,9 +65,10 @@ type Event struct {
 }
 
 var (
-	ErrClosed      = errors.New("modem connection is closed")
-	ErrTimeout     = errors.New("modem response timeout")
-	ErrVoiceActive = errors.New("modem is carrying voice")
+	ErrClosed            = errors.New("modem connection is closed")
+	ErrTimeout           = errors.New("modem response timeout")
+	ErrVoiceActive       = errors.New("modem is carrying voice")
+	logWithoutContext, _ = observability.NewLogger(config.GetConfig().LogLevel, config.GetConfig().LogFormat)
 )
 
 // resyncQuiet is how long without results means a late response is over.
@@ -415,7 +418,13 @@ func (c *connection) readLoop() {
 		if n > 0 {
 			c.consume(buf[:n], &line)
 		}
+		c.log.Debug("modem read",
+			zap.String("entity", "modem"),
+			zap.String("raw_data", string(buf[:n])),
+			zap.Int("bytes", n),
+			zap.Error(err))
 		if err != nil {
+			c.log.Info("modem read loop stopped", zap.String("entity", "modem"), zap.Bool("closed", c.closed()), zap.Error(err))
 			if !c.closed() {
 				c.log.Error("serial port read failed",
 					zap.Error(err),
@@ -425,6 +434,7 @@ func (c *connection) readLoop() {
 		}
 		select {
 		case <-c.stop:
+			c.log.Info("modem read loop stopped", zap.String("entity", "modem"), zap.Bool("closed", true), zap.String("reason", "Close called"))
 			return
 		default:
 		}
@@ -438,11 +448,21 @@ func (c *connection) consume(data []byte, line *[]byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.voice == nil || !c.voice.receiving() {
-		c.log.Debug("modem data received",
-			zap.String("entity", "modem"),
-			zap.String("raw_data", string(data)),
-			zap.Int("bytes", len(data)))
+	c.log.Debug("modem data received",
+		zap.String("entity", "modem"),
+		zap.String("raw_data", string(data)),
+		zap.Int("bytes", len(data)))
+
+	if v := c.voice; v != nil && v.receiving() {
+		// In receive mode the data is read as audio, so a RING or a call result in
+		// it is not an event. Logged, so that a missing RING is not silent.
+		for _, word := range []string{"RING", "NO CARRIER", "BUSY"} {
+			if strings.Contains(string(data), word) {
+				c.log.Warn("line text arrived during voice mode and was not read as an event",
+					zap.String("entity", "modem"),
+					zap.String("text", word))
+			}
+		}
 	}
 
 	for i := 0; i < len(data); i++ {
@@ -458,6 +478,7 @@ func (c *connection) consume(data []byte, line *[]byte) {
 			i += v.decode(data[i:]) - 1
 			if v.ended {
 				c.voice = nil
+				c.log.Info("modem back to command mode", zap.String("entity", "modem"), zap.String("mode", v.mode), zap.Int("rx_bytes", v.rxBytes))
 				*line = (*line)[:0]
 			}
 			continue
@@ -527,6 +548,13 @@ func (c *connection) handleLine(line string) {
 		zap.Bool("waiting", waiting),
 		zap.Bool("final", final))
 
+	if eventType == EventRinging {
+		c.log.Info("RING line received",
+			zap.String("entity", "modem"),
+			zap.Bool("waiting", waiting),
+			zap.Bool("voice", c.voice != nil),
+			zap.String("raw_line", line))
+	}
 	// Call progress is both news about the line and the result of ATD/ATA.
 	if eventType != EventUnsolicited || !waiting {
 		c.publish(Event{Type: eventType, Line: line})
@@ -557,26 +585,35 @@ func (c *connection) handleLine(line string) {
 	if p.start != nil && strings.HasPrefix(line, "CONNECT") {
 		c.voice, p.start = p.start, nil
 		c.voice.skipLF = true
+		c.log.Info("voice mode entered", zap.String("entity", "modem"), zap.String("command", p.command), zap.String("mode", c.voice.mode))
 	}
 }
 
-// classifyEvent returns the event type of a modem line.
+// classifyEvent returns the event type of a modem line. It logs each step at
+// debug level, so that a line can be followed from the text to its type.
 func classifyEvent(line string) EventType {
+	log := logWithoutContext
+	log.Debug(fmt.Sprintf("Classify Event %s", line), zap.Any("line", line))
 	// The CX93010 sends caller ID as "NMBR = 123"; others omit the spaces.
 	if key, _, found := strings.Cut(line, "="); found {
+		log.Debug(fmt.Sprintf("Key found in classify Event %s", line), zap.Any("key", key))
 		switch strings.TrimSpace(key) {
 		case "DATE", "TIME", "NMBR", "NAME":
+			log.Debug(fmt.Sprintf("Caller ID event found %s", line), zap.String("line", line))
 			return EventCallerID
 		}
 	}
 
 	switch word, _, _ := strings.Cut(line, " "); {
 	case word == "RING":
+		log.Debug("RING event found", zap.String("line", line))
 		return EventRinging
 	case word == "CONNECT", line == "NO CARRIER", line == "BUSY",
 		line == "NO ANSWER", line == "NO DIALTONE":
+		log.Debug(fmt.Sprintf("Call progress event found %s", line), zap.String("line", line), zap.String("word", word))
 		return EventCallProgress
 	default:
+		log.Debug("Unknown event", zap.String("line", line))
 		return EventUnsolicited
 	}
 }
@@ -585,6 +622,11 @@ func classifyEvent(line string) EventType {
 func (c *connection) publish(event Event) {
 	select {
 	case c.events <- event:
+		c.log.Debug("modem event published",
+			zap.String("entity", "modem"),
+			zap.String("event_type", string(event.Type)),
+			zap.String("raw_line", event.Line),
+			zap.Int("queued", len(c.events)))
 	default: // never stall the read loop on a slow consumer
 		c.log.Warn("modem event dropped: buffer full", zap.String("line", event.Line))
 	}

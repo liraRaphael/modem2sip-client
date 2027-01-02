@@ -4,12 +4,32 @@ package observability
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
+
+// newLogger builds the logger of the whole application.
+func NewLogger(level, format string) (*zap.Logger, error) {
+	parsed, err := zapcore.ParseLevel(level)
+	if err != nil {
+		return nil, fmt.Errorf("invalid LOG_LEVEL %q", level)
+	}
+	settings := zap.NewProductionConfig()
+	settings.Level = zap.NewAtomicLevelAt(parsed)
+	settings.Sampling = nil // debugging needs every entry
+	settings.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+	settings.EncoderConfig.EncodeDuration = zapcore.StringDurationEncoder
+	if strings.EqualFold(format, "console") {
+		settings.Encoding = "console"
+		settings.EncoderConfig.EncodeLevel = zapcore.CapitalLevelEncoder
+	}
+	return settings.Build()
+}
 
 // RequestID returns the caller-provided request ID or generates one.
 func RequestID(r *http.Request) string {

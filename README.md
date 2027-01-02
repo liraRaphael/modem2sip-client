@@ -117,6 +117,9 @@ On `fxo`, the voice settings (`AT+VSD`, `AT+VTD`, `AT+VGR`, `AT+VGT` and `AT+VSM
 | `CALL_HALF_THRESHOLD` | `float64` | `500` | `1` to `32767` (RMS) | Half duplex only. Volume level above which the program starts transmitting to the line instead of listening. |
 | `CALL_HALF_HANG` | `duration` | `600ms` | `100ms` to `10s` | Half duplex only. Silence time after which the program switches back to listening. |
 | `CALL_SILENCE_HANGUP` | `bool` | `false` | `true`, `false` | Hangs up when the modem reports prolonged silence (`<DLE>` silence codes). |
+| `CALL_BUSY_HANGUP` | `bool` | `true` | `true`, `false` | Hangs up when the modem reports the line busy (`<DLE>b`). `false` ignores those reports; the call then ends only by the other side or by SIP. |
+| `CALL_BUSY_CONFIRMS` | `int` | `2` | `1` to `10` | How many busy reports within `CALL_BUSY_WINDOW` end the call. `1` hangs up at the first one. Every report is logged, so a false one can be told apart. |
+| `CALL_BUSY_WINDOW` | `duration` | `3s` | `500ms` to `1m` | Window in which the busy reports are counted. Older reports are forgotten. |
 | `CALL_EARLY_MEDIA` | `bool` | `false` | `true`, `false` | Answers the line when Asterisk sends `183` (early media), before the call is answered. The call may start being billed earlier. |
 | `CALL_TRANSFER_ENABLED` | `bool` | `false` | `true`, `false` | Accepts `REFER` (transfer). The transfer is done as a hook flash followed by the dialed number on the line. Useful behind a PABX. |
 | `CALL_DTMF_LEVEL` | `float64` | `6000` | `100` to `16000` | Amplitude of each DTMF tone sent to the line (keys pressed on the Asterisk side). |
@@ -258,6 +261,9 @@ Logs use [zap](https://github.com/uber-go/zap) and are written to standard error
 - `<DLE>` codes and statistics of the voice stream, including the minimum, maximum and mean level of the audio from the line (`rx_min`, `rx_max`, `rx_mean`);
 - `audio level` lines every 5 seconds, with the RMS and peak of each direction before and after its filters (`line_raw`, `line_filtered`, `remote_raw`, `remote_filtered`);
 - complete SIP messages and RTP statistics;
+- `RING line received` (info) for every ring the modem reports, with whether a command is waiting and whether voice mode is on; `event loop started`, `event loop alive` (debug, every 30 s) and `event loop stopped`, so that a silent line can be told from a loop that stopped;
+- `voice mode entered` and `modem back to command mode` (info), the changes of state that decide whether the modem's text is read;
+- `line text arrived during voice mode and was not read as an event` (warn) when `RING`, `NO CARRIER` or `BUSY` arrives while the modem is in voice mode, where text is read as audio.
 - echo delay estimates, HTTP requests and the loaded configuration.
 
 Audio is not logged byte by byte. The SIP password, API token, authentication response and SRTP keys are hidden. The modem logs show the data of every command as it is, including `ATD`, `ATA`, `AT+CPIN` and `AT+CMGS` (the dialed number, the PIN and the responses to them), so use `LOG_LEVEL=debug` only where those values may be seen. Phone numbers and caller names also appear in the `bridge` and SIP logs, such as the destination of each call.
@@ -321,6 +327,7 @@ Keys pressed on the line arrive as `<DLE>` codes and are sent over RTP (or SIP I
 - Line dial needs full duplex (`CALL_DUPLEX=full`). While Asterisk rings the extension, the caller on the line hears silence, since there is no ringback tone yet.
 - `CALL_ANSWER_AFTER_RINGS` cannot tell when another phone answers. It notices only when the rings stop, within `CALL_RING_TIMEOUT`.
 - `CALL_SILENCE_HANGUP` works only with `MODEM_SILENCE_ENABLED=true` and `MODEM_SILENCE_DETECTION=true`.
+- `CALL_BUSY_HANGUP` works on the busy report of the line during a call (`<DLE>b`), which can be a false alarm. With `CALL_BUSY_CONFIRMS=2`, a call ends only when two reports come within `CALL_BUSY_WINDOW`; a single report is logged as `busy report not confirmed yet`.
 
 ## Tests
 

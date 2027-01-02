@@ -87,6 +87,9 @@ type (
 		CallHalfThreshold   float64       `env:"CALL_HALF_THRESHOLD,500"`     // RMS that switches to transmit
 		CallHalfHang        time.Duration `env:"CALL_HALF_HANG,600ms"`        // silence that switches back
 		CallSilenceHangup   bool          `env:"CALL_SILENCE_HANGUP,false"`   // hang up on <DLE>s
+		CallBusyHangup      bool          `env:"CALL_BUSY_HANGUP,true"`       // hang up on <DLE>b (busy), once confirmed
+		CallBusyConfirms    int           `env:"CALL_BUSY_CONFIRMS,2"`        // <DLE>b reports needed within CALL_BUSY_WINDOW
+		CallBusyWindow      time.Duration `env:"CALL_BUSY_WINDOW,3s"`         // window in which the busy reports are counted
 		CallEarlyMedia      bool          `env:"CALL_EARLY_MEDIA,false"`      // answer the line on 183
 		CallTransferEnabled bool          `env:"CALL_TRANSFER_ENABLED,false"` // REFER as hook flash
 		CallDTMFLevel       float64       `env:"CALL_DTMF_LEVEL,6000"`        // amplitude of each tone

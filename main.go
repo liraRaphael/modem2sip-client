@@ -26,7 +26,6 @@ import (
 
 	"go.bug.st/serial"
 	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 
 	"github.com/liraRaphael/modem2sip-client/api"
 	"github.com/liraRaphael/modem2sip-client/at"
@@ -34,6 +33,7 @@ import (
 	"github.com/liraRaphael/modem2sip-client/config"
 	"github.com/liraRaphael/modem2sip-client/filter"
 	"github.com/liraRaphael/modem2sip-client/modem"
+	"github.com/liraRaphael/modem2sip-client/observability"
 	"github.com/liraRaphael/modem2sip-client/sip"
 )
 
@@ -53,24 +53,6 @@ func main() {
 	}
 }
 
-// newLogger builds the logger of the whole application.
-func newLogger(level, format string) (*zap.Logger, error) {
-	parsed, err := zapcore.ParseLevel(level)
-	if err != nil {
-		return nil, fmt.Errorf("invalid LOG_LEVEL %q", level)
-	}
-	settings := zap.NewProductionConfig()
-	settings.Level = zap.NewAtomicLevelAt(parsed)
-	settings.Sampling = nil // debugging needs every entry
-	settings.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	settings.EncoderConfig.EncodeDuration = zapcore.StringDurationEncoder
-	if strings.EqualFold(format, "console") {
-		settings.Encoding = "console"
-		settings.EncoderConfig.EncodeLevel = zapcore.CapitalLevelEncoder
-	}
-	return settings.Build()
-}
-
 // run starts every component and serves calls until ctx is cancelled. It returns
 // startup errors; a modem lost afterwards is reopened instead.
 func run(ctx context.Context) error {
@@ -79,7 +61,7 @@ func run(ctx context.Context) error {
 	}
 	cfg := config.GetConfig()
 
-	log, err := newLogger(cfg.LogLevel, cfg.LogFormat)
+	log, err := observability.NewLogger(cfg.LogLevel, cfg.LogFormat)
 	if err != nil {
 		return err
 	}
@@ -264,6 +246,9 @@ func bridgeConfig(cfg *config.Data) bridge.Config {
 		HalfThreshold: cfg.CallHalfThreshold,
 		HalfHang:      cfg.CallHalfHang,
 		SilenceHangup: cfg.CallSilenceHangup,
+		IgnoreBusy:    !cfg.CallBusyHangup,
+		BusyConfirms:  cfg.CallBusyConfirms,
+		BusyWindow:    cfg.CallBusyWindow,
 		EarlyMedia:    cfg.CallEarlyMedia,
 		DTMFDuration:  cfg.SIPDTMFDuration,
 		DTMFLevel:     cfg.CallDTMFLevel,
