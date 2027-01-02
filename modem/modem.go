@@ -448,11 +448,12 @@ func (c *connection) consume(data []byte, line *[]byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.log.Debug("modem data received",
-		zap.String("entity", "modem"),
-		zap.String("raw_data", string(data)),
-		zap.Int("bytes", len(data)))
-
+	if len(data) > 0 || (line != nil && len(*line) > 0) {
+		c.log.Debug("modem data received",
+			zap.String("entity", "modem"),
+			zap.String("raw_data", string(data)),
+			zap.Int("bytes", len(data)))
+	}
 	if v := c.voice; v != nil && v.receiving() {
 		// In receive mode the data is read as audio, so a RING or a call result in
 		// it is not an event. Logged, so that a missing RING is not silent.
